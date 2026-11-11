@@ -1,0 +1,284 @@
+// AppModel.swift — shared state wiring playback, library, settings, spectrum
+import SwiftUI
+import Combine
+import AppKit
+
+/// Shared app model wiring the subsystems together.
+final class AppModel: ObservableObject {
+    let library = LibraryModel()
+    let engine = PlaybackEngine()
+    let settings = VisualizerSettings()
+    let spectrum = SpectrumAnalyzer()
+
+    /// The currently selected sidebar source.
+    @Published var selectedSource: SourceKind = .library
+    /// Currently playing song (nil = idle).
+    @Published var currentSong: Song?
+    /// Songs the user is queued through right now (library scan or a playlist).
+    @Published var queue: [Song] = []
+    /// Position in the queue.
+    @Published var queueIndex: Int = 0
+    /// Shuffled order of queue indices (used when shuffle is on).
+    @Published var shuffleOrder: [Int] = []
+
+    /// True when a blend handoff has just fired (prevents the 0.1 s timer from
+    /// immediately re-arming after play() resets it at the top).
+    private var blendArmed = false
+
+    enum SourceKind: Hashable {
+        case library, recent
+        case playlist(String)   // playlist id (uuid string)
+    }
+
+    init() {
+        // The spectrum must tap the engine's main-mixer; attach it once both exist.
+        engine.attachSpectrum(spectrum)
+
+        // Wire track end -> advance (respecting blend).
+        engine.onTrackFinished = { [weak self] in
+            guard let self else { return }
+            if self.settings.repeatMode == .one {
+                if let song = self.currentSong { self.play(song: song) }
+                return
+            }
+            self.advance()
+        }
+
+        // Refresh UI clock + drive spectrum physics.
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            self?.engine.refreshTime()
+            self?.checkBlendHandoff()
+            self?.objectWillChange.send()
+        }
+
+        // Kick off the library scan; if ~/Music is inaccessible, offer an import panel.
+        library.rescanAsync()
+        let probe = library.songs.count
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard let self else { return }
+            if self.library.songs.isEmpty, probe == 0 {
+                self.openPanel { urls in
+                    self.importURLs(urls)
+                }
+            }
+        }
+
+        // Dev/verification hook: AURORA_IMPORT="/path/a.mp3 /path/b.mp3"
+        // imports those files and auto-plays the first (used to validate the
+        // full pipeline without the file panel; no effect when unset).
+        if let raw = ProcessInfo.processInfo.environment["AURORA_IMPORT"], !raw.isEmpty {
+            let paths = raw.split(separator: " ").map(String.init)
+            let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+            if !urls.isEmpty {
+                importURLs(urls)
+                if let first = library.songs.first(where: { $0.isImported }) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.play(song: first)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Import (user-chosen files/folders, when ~/Music is inaccessible)
+
+    private func openPanel(_ done: @escaping ([URL]) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Open"
+        panel.message = "Choose music files or folders to import (the app can't read ~/Music without permission)."
+        if panel.runModal() == .OK {
+            var out: [URL] = []
+            for url in panel.urls {
+                if url.pathExtension.lowercased() == "mp3" {
+                    out.append(url)
+                } else if let items = try? FileManager.default.contentsOfDirectory(
+                        at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                    out.append(contentsOf: items.filter { $0.pathExtension.lowercased() == "mp3" })
+                }
+            }
+            done(out)
+        }
+    }
+
+    func importURLs(_ urls: [URL]) {
+        for url in urls {
+            let tags = LibraryModel.probeTags(url)
+            let dur = LibraryModel.probeDuration(url)
+            var s = Song(id: UUID(), url: url, title: tags.0, artist: tags.1, album: tags.2, duration: dur)
+            s.isImported = true
+            library.addSong(s)
+        }
+        let paths = Set(urls.map { $0.path })
+        library.markImported(paths: paths)
+        library.saveImported()
+        library.rescanAsync()
+        queue = library.songs
+        objectWillChange.send()
+    }
+
+    // MARK: Sources
+
+    var sourceSongs: [Song] {
+        switch selectedSource {
+        case .library:  return library.filteredSongs
+        case .recent:   return library.recentlyPlayed
+        case .playlist(let id):
+            guard let pl = library.playlists.first(where: { $0.id.uuidString == id }) else { return [] }
+            return pl.songIDs.compactMap { sid in library.songs.first { $0.id == sid } }
+        }
+    }
+
+    func select(source: SourceKind) {
+        selectedSource = source
+        let songs = sourceSongs
+        queue = songs
+        if let current = currentSong, let i = songs.firstIndex(where: { $0.id == current.id }) {
+            queueIndex = i
+        } else {
+            queueIndex = 0
+        }
+        rebuildShuffle()
+    }
+
+    // MARK: Navigation
+
+    private func rebuildShuffle() {
+        if settings.shuffle && !queue.isEmpty {
+            var order = Array(0..<queue.count)
+            if let cur = currentSong, let i = order.firstIndex(where: { queue[$0].id == cur.id }) {
+                let first = order.remove(at: i)
+                order.shuffle()
+                order.insert(first, at: 0)
+            } else {
+                order.shuffle()
+            }
+            shuffleOrder = order
+        } else {
+            shuffleOrder = Array(0..<queue.count)
+        }
+    }
+
+    var currentPosition: Int {
+        if settings.shuffle, let cur = currentSong,
+           let i = queue.firstIndex(where: { $0.id == cur.id }),
+           let s = shuffleOrder.firstIndex(of: i) {
+            return s
+        }
+        return queueIndex
+    }
+
+    func songAt(_ position: Int) -> Song? {
+        guard !queue.isEmpty else { return nil }
+        let pos = settings.shuffle && !shuffleOrder.isEmpty
+            ? shuffleOrder[((position % shuffleOrder.count) + shuffleOrder.count) % shuffleOrder.count]
+            : ((position % queue.count) + queue.count) % queue.count
+        return queue[pos]
+    }
+
+    func advance() {
+        if !queue.isEmpty, let song = currentSong, let next = resolveNext(after: song) {
+            if let i = queue.firstIndex(where: { $0.id == next.id }) { queueIndex = i }
+            play(song: next)
+        } else {
+            currentSong = nil
+            engine.setVolume(1)
+        }
+    }
+
+    /// The track that should follow `song` under the current repeat mode (nil = queue exhausted).
+    private func resolveNext(after song: Song) -> Song? {
+        if settings.repeatMode == .one { return song }
+        let next = currentPosition + 1
+        if next < queue.count { return songAt(next) }
+        return settings.repeatMode == .all ? songAt(0) : nil
+    }
+
+    /// If blend is on and the current track is about to end, start a crossfade
+    /// into the next track now (this is what eliminates the silent gap).
+    private func checkBlendHandoff() {
+        guard settings.blend, engine.isPlaying, !blendArmed,
+              engine.duration > 0, let song = currentSong else { return }
+        let remaining = engine.duration - engine.currentTime
+        guard remaining > 0, remaining <= settings.blendSecs + 0.2 else { return }
+        guard let next = resolveNext(after: song) else { return }
+        play(song: next, fade: min(settings.blendSecs, max(0.1, remaining)))
+        blendArmed = true   // play() resets the flag; re-assert it
+    }
+
+    func seek(to t: Double) {
+        engine.seek(to: t)
+        blendArmed = false
+    }
+
+    func play(song: Song, fade: Double? = nil) {
+        library.recordPlayed(song)
+        currentSong = song
+        blendArmed = false
+        if let i = queue.firstIndex(where: { $0.id == song.id }) { queueIndex = i }
+        let f = fade ?? (settings.blend ? min(settings.blendSecs, 0.5) : 0)
+        engine.play(url: song.url, fade: f)
+    }
+
+    func playNext() {
+        if let s = songAt(currentPosition + 1) {
+            queueIndex = (queueIndex + 1) % max(1, queue.count)
+            play(song: s)
+        }
+    }
+
+    func playPrevious() {
+        if engine.currentTime > 3 {
+            seek(to: 0)
+            return
+        }
+        let p = currentPosition - 1
+        if let s = songAt(p < 0 ? max(0, queue.count - 1) : p) {
+            queueIndex = (queueIndex - 1 + queue.count) % max(1, queue.count)
+            play(song: s)
+        }
+    }
+
+    func togglePlayPause() {
+        if currentSong != nil {
+            if engine.isPlaying { engine.pause() } else { engine.resume() }
+        } else {
+            if let first = songAt(0) { play(song: first) }
+        }
+    }
+
+    // MARK: Playlists (stored as references — original files never copied)
+
+    func createPlaylist() {
+        library.addPlaylist(Playlist(name: "New Playlist"))
+        objectWillChange.send()
+    }
+
+    func addToPlaylist(_ song: Song, playlistID: String) {
+        guard let id = UUID(uuidString: playlistID) else { return }
+        library.addToPlaylist(songID: song.id, playlistID: id)
+        objectWillChange.send()
+    }
+
+    func removeAt(index: Int, playlistID: String) {
+        guard let id = UUID(uuidString: playlistID) else { return }
+        library.removeSong(at: index, playlistID: id)
+        objectWillChange.send()
+    }
+
+    func renamePlaylist(_ name: String, id: String) {
+        guard let uuid = UUID(uuidString: id) else { return }
+        library.renamePlaylist(name, id: uuid)
+        objectWillChange.send()
+    }
+
+    func deletePlaylist(id: String) {
+        guard let uuid = UUID(uuidString: id) else { return }
+        library.deletePlaylist(id: uuid)
+        if case .playlist(let cur) = selectedSource, cur == id {
+            select(source: .library)
+        }
+    }
+}
