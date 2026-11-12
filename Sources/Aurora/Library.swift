@@ -10,7 +10,14 @@ final class LibraryModel: ObservableObject {
     @Published var search: String = ""
     private var scanTask: Task<Void, Never>?
 
-    let musicRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
+    // AURORA_MUSIC_ROOT env override lets tests point the scan at a controlled
+    // directory; defaults to ~/Music.
+    let musicRoot: URL = {
+        if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
+            return URL(fileURLWithPath: override)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
+    }()
 
     var filteredSongs: [Song] {
         guard !search.isEmpty else { return songs }
@@ -148,7 +155,8 @@ final class LibraryModel: ObservableObject {
     }
 
     /// Non-blocking scan: runs on a background thread, updates the UI when done.
-    func rescanAsync() {
+    /// `done` (main thread) receives true when the finished scan left the library empty.
+    func rescanAsync(_ done: ((Bool) -> Void)? = nil) {
         guard !scanning else { return }
         scanning = true
         let model = self
@@ -158,6 +166,11 @@ final class LibraryModel: ObservableObject {
                 model.songs = result
                 model.scanning = false
                 model.objectWillChange.send()
+                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    let first = result.isEmpty ? "" : " first=\(result.first!.title)"
+                    NSLog("AURORA scan finished count=%d%@", result.count, first)
+                }
+                done?(model.songs.isEmpty)
             }
         }
         scanTask = task

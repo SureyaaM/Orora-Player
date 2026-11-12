@@ -10,6 +10,8 @@ final class AppModel: ObservableObject {
     let settings = VisualizerSettings()
     let spectrum = SpectrumAnalyzer()
 
+    private var cancellables = Set<AnyCancellable>()
+
     /// The currently selected sidebar source.
     @Published var selectedSource: SourceKind = .library
     /// Currently playing song (nil = idle).
@@ -51,33 +53,51 @@ final class AppModel: ObservableObject {
             self?.objectWillChange.send()
         }
 
-        // Kick off the library scan; if ~/Music is inaccessible, offer an import panel.
-        library.rescanAsync()
-        let probe = library.songs.count
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+        // Kick off the library scan. Offer the import panel only when the scan has
+        // actually FINISHED and found nothing (a fixed-delay timer raced the scan and
+        // popped a modal dialog over healthy launches). Never when the dev hook
+        // already imported files.
+        let devImport = ProcessInfo.processInfo.environment["AURORA_IMPORT"]
+        library.rescanAsync { [weak self] isEmpty in
             guard let self else { return }
-            if self.library.songs.isEmpty, probe == 0 {
-                self.openPanel { urls in
-                    self.importURLs(urls)
+            guard isEmpty, self.library.songs.isEmpty, devImport == nil else { return }
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                NSLog("AURORA panel: opening import panel (library empty)")
+            }
+            self.openPanel { urls in
+                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    NSLog("AURORA panel: user chose %d items", urls.count)
                 }
+                self.importURLs(urls)
             }
         }
 
         // Dev/verification hook: AURORA_IMPORT="/path/a.mp3 /path/b.mp3"
-        // imports those files and auto-plays the first (used to validate the
-        // full pipeline without the file panel; no effect when unset).
-        if let raw = ProcessInfo.processInfo.environment["AURORA_IMPORT"], !raw.isEmpty {
+        // imports those files and auto-plays the FIRST PATH GIVEN (used to validate
+        // the full pipeline without the file panel; no effect when unset).
+        if let raw = devImport, !raw.isEmpty {
             let paths = raw.split(separator: " ").map(String.init)
             let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-            if !urls.isEmpty {
+            if !urls.isEmpty, let firstURL = urls.first {
                 importURLs(urls)
-                if let first = library.songs.first(where: { $0.isImported }) {
+                if let song = library.songs.first(where: { $0.url.path == firstURL.path }) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                        self?.play(song: first)
+                        self?.play(song: song)
                     }
                 }
             }
         }
+
+        // Keep the active queue in step with the library: when a scan (or import)
+        // changes the song list, rebuild the queue for the selected source so track
+        // advance never stops early on a stale pre-scan queue.
+        library.$songs
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.select(source: self.selectedSource)
+            }
+            .store(in: &cancellables)
     }
 
     // MARK: Import (user-chosen files/folders, when ~/Music is inaccessible)
@@ -178,11 +198,21 @@ final class AppModel: ObservableObject {
         return queue[pos]
     }
 
+    /// Called when the ACTIVE channel's data has fully played. NOTE: the engine
+    /// only routes the active channel's end events here (a crossfaded-out old
+    /// channel is a no-op), so a blend handoff can never cause a double advance —
+    /// do not add a blendArmed guard here.
     func advance() {
         if !queue.isEmpty, let song = currentSong, let next = resolveNext(after: song) {
             if let i = queue.firstIndex(where: { $0.id == next.id }) { queueIndex = i }
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                NSLog("AURORA advance %@ -> %@", song.title, next.title)
+            }
             play(song: next)
         } else {
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                NSLog("AURORA advance: queue exhausted, stopping")
+            }
             currentSong = nil
             engine.setVolume(1)
         }
@@ -219,6 +249,9 @@ final class AppModel: ObservableObject {
         blendArmed = false
         if let i = queue.firstIndex(where: { $0.id == song.id }) { queueIndex = i }
         let f = fade ?? (settings.blend ? min(settings.blendSecs, 0.5) : 0)
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            NSLog("AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex)
+        }
         engine.play(url: song.url, fade: f)
     }
 

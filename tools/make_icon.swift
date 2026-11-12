@@ -16,6 +16,10 @@ import UniformTypeIdentifiers
 let barHeights: [Double] = [0.55, 0.80, 0.35, 1.00, 0.65, 0.90,
                             0.50, 0.75, 0.40, 0.85, 0.60, 0.45]
 
+// The macOS 26 SDK does not import kCGImagePropertyICCProfileName.
+// This is the constant's documented value; the CFDictionary cast bridges it.
+let kICCProfileName = "ICC Profile Name"
+
 func render(size: Int) -> CGImage? {
     let s = Double(size)
     // Pre-multiplied last (RGBA) is what PNG encoders expect.
@@ -36,7 +40,8 @@ func render(size: Int) -> CGImage? {
     let w = s * (1 - 2 * bgInset)
     let bgRect = CGRect(x: x, y: y, width: w, height: w)
     let bgRadius = bgRect.height * 0.225
-    var path = CGPath(roundedRect: bgRect, cornerRadius: bgRadius)
+    var path = CGPath(roundedRect: bgRect, cornerWidth: bgRadius,
+                      cornerHeight: bgRadius, transform: nil)
     ctx.setFillColor(bg)
     ctx.addPath(path)
     ctx.fillPath()
@@ -50,7 +55,8 @@ func render(size: Int) -> CGImage? {
         let bx = bgRect.minX + Double(i) * slot + (slot - barW) / 2
         let hPx = h * bgRect.height * 0.44
         let bar = CGRect(x: bx, y: baseY - hPx, width: barW, height: hPx)
-        path = CGPath(roundedRect: bar, cornerRadius: 2.0)
+        path = CGPath(roundedRect: bar, cornerWidth: 2.0,
+                      cornerHeight: 2.0, transform: nil)
 
         // Glow passes scale about the bar's own center.
         func aboutCenter(_ k: CGFloat) -> CGAffineTransform {
@@ -60,16 +66,20 @@ func render(size: Int) -> CGImage? {
         }
 
         // Pass 1: wide, transparent glow.
-        var g = ctx
-        g.setFillColor(color.copy(alpha: 0.18))
-        g.addPath(path, transform: aboutCenter(2.2))
-        g.fillPath()
+        ctx.saveGState()
+        ctx.concatenate(aboutCenter(2.2))
+        ctx.setFillColor(color.copy(alpha: 0.18) ?? color)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
 
         // Pass 2: medium glow.
-        g = ctx
-        g.setFillColor(color.copy(alpha: 0.4))
-        g.addPath(path, transform: aboutCenter(1.4))
-        g.fillPath()
+        ctx.saveGState()
+        ctx.concatenate(aboutCenter(1.4))
+        ctx.setFillColor(color.copy(alpha: 0.4) ?? color)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
 
         // Pass 3: core bar.
         ctx.setFillColor(color)
@@ -82,7 +92,8 @@ func render(size: Int) -> CGImage? {
             let peakGap = s * 0.05
             let block = CGRect(x: bar.minX, y: bar.maxY + peakGap - s * 0.01,
                                width: bar.width, height: peakH)
-            path = CGPath(roundedRect: block, cornerRadius: 1.5)
+            path = CGPath(roundedRect: block, cornerWidth: 1.5,
+                          cornerHeight: 1.5, transform: nil)
             ctx.setFillColor(peakColor)
             ctx.addPath(path)
             ctx.fillPath()
@@ -114,7 +125,7 @@ func main() -> Never {
                 continue
             }
             CGImageDestinationAddImage(dest, img, [
-                kCGImagePropertyICCProfileName as String: "sRGB IEC61966-2.1"
+                kICCProfileName: "sRGB IEC61966-2.1"
             ] as CFDictionary)
             CGImageDestinationFinalize(dest)
             created.append(name)

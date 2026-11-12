@@ -2,8 +2,17 @@
 import SwiftUI
 import AppKit
 
+/// A music player keeps playing when its window closes (re-open from the Dock);
+/// this stops SwiftUI from quitting the process on last-window-close.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+
 @main
 struct AuroraApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var app = AppModel()
 
     var body: some Scene {
