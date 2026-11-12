@@ -72,11 +72,12 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // Dev/verification hook: AURORA_IMPORT="/path/a.mp3 /path/b.mp3"
-        // imports those files and auto-plays the FIRST PATH GIVEN (used to validate
-        // the full pipeline without the file panel; no effect when unset).
+        // Dev/verification hook: AURORA_IMPORT="<path>" — one path PER LINE
+        // (paths may contain spaces, so lines are the separator). Imports those
+        // files and auto-plays the FIRST one (used to validate the full pipeline
+        // without the file panel; no effect when unset).
         if let raw = devImport, !raw.isEmpty {
-            let paths = raw.split(separator: " ").map(String.init)
+            let paths = raw.split(separator: "\n").map(String.init)
             let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
             if !urls.isEmpty, let firstURL = urls.first {
                 importURLs(urls)
