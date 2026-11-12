@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @EnvironmentObject var app: AppModel
+    var settings: VisualizerSettings { app.settings }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,7 +60,7 @@ struct SidebarView: View {
                     ProgressView().controlSize(.small)
                     Text("Scanning…")
                 } else {
-                    Text("\(app.library.songs.count) songs · ~/Music")
+                    Text("\(app.library.songs.count) songs · \(app.library.rootNames)")
                 }
             }
             .font(.caption2)
@@ -67,7 +68,7 @@ struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.vertical, 8)
         }
-        .background(Color(hex: "#11151F"))
+        .background(settings.panelColor.opacity(0.5))
     }
 
     private func header(_ text: String, top: Bool = false) -> some View {
@@ -158,20 +159,32 @@ struct SongListView: View {
                         SongRow(index: i + 1, song: song,
                                 isCurrent: app.currentSong?.id == song.id,
                                 isPlaying: app.engine.isPlaying)
+                            // Double-click (anywhere on the row) plays the song.
+                            // This must live on the row itself: a contextMenu
+                            // attached to the SAME view swallows click tracking
+                            // on macOS and kills the tap gesture.
                             .onTapGesture(count: 2) {
                                 app.queue = songs
                                 app.play(song: song)
                             }
-                            .contextMenu {
-                                Button("Play", systemImage: "play.fill") {
-                                    app.queue = songs
-                                    app.play(song: song)
-                                }
-                                ForEach(app.library.playlists) { pl in
-                                    Button("Add to \(pl.name)", systemImage: "plus") {
-                                        app.addToPlaylist(song, playlistID: pl.id.uuidString)
+                            // Context menu on a NARROW trailing zone only, so the
+                            // row's double-tap still works where users actually
+                            // click (the title area).
+                            .overlay(alignment: .trailing) {
+                                Color.clear
+                                    .frame(width: 34)
+                                    .contentShape(Rectangle())
+                                    .contextMenu {
+                                        Button("Play", systemImage: "play.fill") {
+                                            app.queue = songs
+                                            app.play(song: song)
+                                        }
+                                        ForEach(app.library.playlists) { pl in
+                                            Button("Add to \(pl.name)", systemImage: "plus") {
+                                                app.addToPlaylist(song, playlistID: pl.id.uuidString)
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
                 }

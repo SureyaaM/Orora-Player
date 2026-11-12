@@ -19,17 +19,33 @@ struct SettingsPopover: View {
                 .font(.caption2).fontWeight(.bold).kerning(2)
                 .foregroundStyle(Color(hex: "#5A6478"))
 
-            // Theme picker
+            // Theme picker — three-dot dropdown (one row per palette)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Theme").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
-                Picker("", selection: Binding(get: { s.theme }, set: { s.theme = $0 })) {
+                Text("Color Theme").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
+                Menu {
                     ForEach(VisualizerSettings.presets, id: \.id) { p in
-                        Text(p.name).tag(p.id)
+                        Button {
+                            s.theme = p.id
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(p.id == "custom" ? Color(hex: s.customMainHex) : Color(hex: p.main))
+                                    .frame(width: 10, height: 10)
+                                Text(p.name)
+                                Spacer()
+                                if s.theme == p.id {
+                                    Image(systemName: "checkmark").font(.caption)
+                                }
+                            }
+                        }
                     }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(s.mainColor)
+                        .help("Choose a color theme")
                 }
-                .labelsHidden()
-                .frame(width: 280)
-                .fixedSize()
+                .buttonStyle(.plain)
             }
 
             // Custom hex inputs
@@ -96,6 +112,55 @@ struct SettingsPopover: View {
                 }
                 Slider(value: Binding(get: { s.blendSecs }, set: { s.blendSecs = $0 }), in: 0...5, step: 0.1)
                     .tint(s.mainColor)
+            }
+
+            Divider()
+
+            // Music folders (scan roots — ~/Music is always included)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("MUSIC FOLDERS")
+                    .font(.caption2).fontWeight(.bold).kerning(2)
+                    .foregroundStyle(Color(hex: "#5A6478"))
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                    Text("~/Music (built-in)").font(.caption)
+                    Spacer()
+                }
+                ForEach(app.library.musicRootPaths, id: \.self) { path in
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                        Text((path as NSString).abbreviatingWithTildeInPath)
+                            .font(.caption).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button {
+                            app.library.setMusicRoots(
+                                app.library.musicRootPaths.filter { $0 != path })
+                            app.library.rescanAsync()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color(hex: "#5A6478"))
+                        .help("Remove folder")
+                    }
+                }
+                Button {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    if panel.runModal() == .OK, let url = panel.url {
+                        var paths = app.library.musicRootPaths
+                        if !paths.contains(url.path) { paths.append(url.path) }
+                        app.library.setMusicRoots(paths)
+                        app.library.rescanAsync()
+                    }
+                } label: {
+                    Label("Add folder…", systemImage: "plus").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(s.mainColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Divider()

@@ -18,19 +18,19 @@ struct ContentView: View {
         HStack(spacing: 0) {
             if ui.sidebarVisible {
                 SidebarView()
-                    .frame(width: 260)
+                    .frame(width: 240)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             VStack(spacing: 10) {
                 VisualizerView()
-                    .frame(minHeight: 160)
+                    .frame(minHeight: 120)
                 TransportStrip()
             }
             .padding(14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .background(
-            RadialGradient(colors: [Color(hex: "#10141F"), Color(hex: "#080A10")],
+            RadialGradient(colors: [app.settings.bgTop, app.settings.bgBottom],
                            center: .top, startRadius: 0, endRadius: 700)
                 .ignoresSafeArea()
         )
@@ -68,7 +68,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .help("Re-scan ~/Music")
+                .help("Re-scan music folders")
             }
         }
     }

@@ -20,10 +20,10 @@ struct VisualizerView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "#0A0E16"))
+                .fill(app.settings.panelColor)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(Color(hex: "#1B2436"), lineWidth: 1)
+                        .strokeBorder(app.settings.panelBorder, lineWidth: 1)
                 )
         )
         .overlay(alignment: .topLeading) {
@@ -70,7 +70,7 @@ struct VisualizerView: View {
             var line = Path()
             line.move(to: CGPoint(x: pad, y: y))
             line.addLine(to: CGPoint(x: pad + w, y: y))
-            ctx.stroke(line, with: .color(Color(hex: "#141B2A")), lineWidth: 1)
+            ctx.stroke(line, with: .color(settings.panelBorder.opacity(0.45)), lineWidth: 1)
         }
 
         let n = spec.displayBands.count
@@ -99,7 +99,7 @@ struct VisualizerView: View {
                     var seg = Path()
                     seg.move(to: CGPoint(x: x, y: sy))
                     seg.addLine(to: CGPoint(x: x + bw, y: sy))
-                    ctx.stroke(seg, with: .color(Color(hex: "#0A0E16").opacity(0.55)), lineWidth: 1)
+                    ctx.stroke(seg, with: .color(settings.panelColor.opacity(0.6)), lineWidth: 1)
                 }
             }
 

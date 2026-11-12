@@ -47,10 +47,20 @@ final class AppModel: ObservableObject {
         }
 
         // Refresh UI clock + drive spectrum physics.
+        var diagTick = 0
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA init: isMainThread=" + (Thread.isMainThread ? "1" : "0"))
+        }
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.engine.refreshTime()
             self?.checkBlendHandoff()
             self?.objectWillChange.send()
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil, let self {
+                diagTick += 1
+                if diagTick % 10 == 0 {
+                    SpectrumAnalyzer.debugLog("AURORA diag: " + self.engine.diagString())
+                }
+            }
         }
 
         // Kick off the library scan. Offer the import panel only when the scan has
@@ -62,11 +72,11 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             guard isEmpty, self.library.songs.isEmpty, devImport == nil else { return }
             if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                NSLog("AURORA panel: opening import panel (library empty)")
+                SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
             }
             self.openPanel { urls in
                 if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                    NSLog("AURORA panel: user chose %d items", urls.count)
+                    SpectrumAnalyzer.debugLog(String(format: "AURORA panel: user chose %d items", urls.count))
                 }
                 self.importURLs(urls)
             }
@@ -207,12 +217,12 @@ final class AppModel: ObservableObject {
         if !queue.isEmpty, let song = currentSong, let next = resolveNext(after: song) {
             if let i = queue.firstIndex(where: { $0.id == next.id }) { queueIndex = i }
             if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                NSLog("AURORA advance %@ -> %@", song.title, next.title)
+                SpectrumAnalyzer.debugLog(String(format: "AURORA advance %@ -> %@", song.title, next.title))
             }
             play(song: next)
         } else {
             if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                NSLog("AURORA advance: queue exhausted, stopping")
+                SpectrumAnalyzer.debugLog("AURORA advance: queue exhausted, stopping")
             }
             currentSong = nil
             engine.setVolume(1)
@@ -251,7 +261,7 @@ final class AppModel: ObservableObject {
         if let i = queue.firstIndex(where: { $0.id == song.id }) { queueIndex = i }
         let f = fade ?? (settings.blend ? min(settings.blendSecs, 0.5) : 0)
         if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            NSLog("AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex)
+            SpectrumAnalyzer.debugLog(String(format: "AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex))
         }
         engine.play(url: song.url, fade: f)
     }

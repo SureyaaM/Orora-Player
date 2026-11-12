@@ -57,11 +57,32 @@ final class SpectrumAnalyzer {
     private let lock = NSLock()
     private let analysisQueue = DispatchQueue(label: "aurora.spectrum.analysis", qos: .userInitiated)
 
+    // AURORA_DEBUG logging. `NSLog` content is privacy-redacted in the unified
+    // log for GUI-launched apps, so AURORA_DEBUG_FILE additionally mirrors to
+    // a plain file (works for both direct-exec and `open` launches).
+    private static let logQueue = DispatchQueue(label: "aurora.debug.log")
+    private static let logFile = ProcessInfo.processInfo.environment["AURORA_DEBUG_FILE"]
+
+    static func debugLog(_ msg: String) {
+        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil else { return }
+        NSLog("%@", msg)
+        if let path = logFile, let data = (msg + "\n").data(using: .utf8) {
+            logQueue.async {
+                if let h = FileHandle(forWritingAtPath: path) {
+                    h.seekToEndOfFile()
+                    h.write(data)
+                    h.closeFile()
+                }
+            }
+        }
+    }
+
     // Analysis window: a rolling buffer that always holds the newest samples.
     private let winSize = 2048
     private let log2Win = 11                   // log2(2048) — new SDK create_fftsetup takes LOG2(n)
+    private let hopSize = 1024                 // analysis hop (audio frames) — half the window
     private let window: [Float]            // periodic Hann, winSize
-    private var history = [Float]()        // rolling mono samples (trimmed to winSize)
+    private var history = [Float]()        // accumulated mono (trimmed to winSize after each hop pass)
 
     // Reusable FFT buffers (analysisQueue only).
     //
@@ -89,7 +110,9 @@ final class SpectrumAnalyzer {
     private let maxHz: Double = 20_000.0
     private let refAmp: Double = 0.8          // this loudness maps to a full band
     private let dBRange: Float = 60           // 0 dB → full, −60 dB → 0
-    private let release = 0.18
+    /// Release time constant (seconds): bands decay toward their new value with
+    /// τ = releaseTau, independent of buffer size → consistent snappy release.
+    private let releaseTau: Double = 0.09
 
     init() {
         window = Self.periodicHann(winSize)
@@ -128,7 +151,11 @@ final class SpectrumAnalyzer {
 
     /// Install a tap on any audio node (called by the playback engine).
     /// The tap callback runs on the REAL-TIME audio thread, so it only does the
-    /// cheap mono downmix here and hands off the FFT to a background queue.
+    /// cheap mono downmix here and hands off the FFT work to a background queue.
+    /// NOTE: Core Audio ignores the requested tap buffer size and delivers the
+    /// engine's render quantum (often 4800 frames / 100 ms), so the UPDATE RATE
+    /// is decoupled from the tap in `push` by hopping — the analysis always
+    /// advances hopSize frames at a time, whatever size the tap delivered.
     func installTap(on node: AVAudioNode) {
         let format = node.outputFormat(forBus: 0)
         // Do NOT gate on sampleRate > 0 here: before the engine starts the
@@ -137,7 +164,7 @@ final class SpectrumAnalyzer {
         // We re-derive the rate from each real buffer in `push` instead.
         guard format.channelCount >= 1 else { return }
         node.removeTap(onBus: 0)   // idempotent: safe if called more than once
-        node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(winSize), format: format) { [weak self] buffer, _ in
+        node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hopSize), format: format) { [weak self] buffer, _ in
             guard let self, buffer.frameLength > 0, let ch = buffer.floatChannelData else { return }
             let frames = Int(buffer.frameLength)
             let chCount = Int(buffer.format.channelCount)
@@ -147,14 +174,22 @@ final class SpectrumAnalyzer {
             } else {
                 for k in 0..<frames { mono[k] = ch[0][k] }
             }
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                var peak: Float = 0
+                for k in 0..<frames { if abs(mono[k]) > peak { peak = abs(mono[k]) } }
+                Self.debugLog(String(format: "AURORA tap peak=%.4f rate=%.0f", peak, buffer.format.sampleRate))
+            }
             // The delivered buffer always carries a valid rate (post-resample),
             // so this is the reliable source of truth for the band mapping.
             self.analysisQueue.async { self.push(mono, sampleRate: buffer.format.sampleRate) }
         }
     }
 
-    /// Feed one mono buffer (analysisQueue only). Keeps a rolling window; runs
-    /// the FFT over the most recent winSize samples (zero-filled until warm).
+    /// Feed one mono buffer (analysisQueue only). Accumulates a rolling stream
+    /// and, because Core Audio delivers the engine's render quantum (often
+    /// 4800 frames / 100 ms per tap push), HOPS through it: each hop advances
+    /// hopSize frames and analyzes a window, so one push yields several band
+    /// updates (≈ 50 Hz effective at 48 kHz) instead of one.
     /// `sampleRate` comes from the delivered buffer (always valid once audio
     /// flows) and is used to (re)map the 25 bands the first time a real rate
     /// arrives.
@@ -168,14 +203,48 @@ final class SpectrumAnalyzer {
         lock.lock(); defer { lock.unlock() }
 
         history.append(contentsOf: mono)
-        if history.count > winSize { history.removeFirst(history.count - winSize) }
-        guard history.count == winSize else { return }   // still ramping up
+        if history.count > winSize + hopSize * 8 {
+            history.removeFirst(history.count - (winSize + hopSize * 8))
+        }
+        guard history.count >= winSize else { return }   // still ramping up
 
-        // Window into the analysis buffer (full in-order frame).
-        vDSP_vmul(history, 1, window, 1, &windowed, 1, vDSP_Length(winSize))
+        // Time-constant release: the per-hop decay fraction is a function of
+        // hop duration, so perceived release speed is independent of whatever
+        // size the tap happened to deliver.
+        let dt = Double(hopSize) / rate
+        let k = Float(1 - exp(-dt / releaseTau))
+
+        // Analyze the newest window plus up to 8 earlier hop positions, oldest
+        // first, so the bands walk forward in time.
+        let newest = history.count - winSize
+        let extra = min(8, max(0, newest / hopSize))
+        var hops = 0
+        for i in stride(from: extra, through: 0, by: -1) {
+            analyzeWindow(at: newest - i * hopSize, k: k)
+            hops += 1
+        }
+        if history.count > winSize {
+            history.removeFirst(history.count - winSize)
+        }
+
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            let mn = bands.min() ?? 0, mx = bands.max() ?? 0
+            let distinct = Set(bands.map { Int(($0 * 1000).rounded()) }).count
+            Self.debugLog(String(format: "AURORA push rate=%.1f frames=%d hist=%d hops=%d bands min=%.3f max=%.3f distinct=%d",
+                                  rate, mono.count, history.count, hops, mn, mx, distinct))
+        }
+    }
+
+    /// One FFT over the windowed sample range `history[offset ..< offset+winSize]`
+    /// (analysisQueue only, lock held) — de-interleave, transform, bands.
+    private func analyzeWindow(at offset: Int, k: Float) {
+        let half = winSize / 2
+        history.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            vDSP_vmul(base.advanced(by: offset), 1, window, 1, &windowed, 1, vDSP_Length(winSize))
+        }
         // De-interleave: vDSP_fft_zrop expects realp = even samples,
         // imagp = odd samples (h[2j] = realp[j], h[2j+1] = imagp[j]).
-        let half = winSize / 2
         for j in 0..<half {
             fftRe[j] = windowed[2 * j]
             fftIm[j] = windowed[2 * j + 1]
@@ -188,8 +257,8 @@ final class SpectrumAnalyzer {
         let norm = Float(winSize) * Float(refAmp)
         for b in 0..<Self.bands {
             var maxMag: Float = 0
-            for k in bandLo[b]...bandHi[b] {
-                if mags[k] > maxMag { maxMag = mags[k] }
+            for kk in bandLo[b]...bandHi[b] {
+                if mags[kk] > maxMag { maxMag = mags[kk] }
             }
             let lin = max(maxMag / norm, 1e-3)
             let dB = 20 * log10(lin)
@@ -198,15 +267,8 @@ final class SpectrumAnalyzer {
             if v > bands[b] {
                 bands[b] = v                                    // instant attack
             } else {
-                bands[b] += (v - bands[b]) * Float(release)     // smooth release
+                bands[b] += (v - bands[b]) * k                 // smooth release
             }
-        }
-
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            let mn = bands.min() ?? 0, mx = bands.max() ?? 0
-            let distinct = Set(bands.map { Int(($0 * 1000).rounded()) }).count
-            NSLog("AURORA push rate=%.1f frames=%d hist=%d bands min=%.3f max=%.3f distinct=%d",
-                  rate, mono.count, history.count, mn, mx, distinct)
         }
     }
 

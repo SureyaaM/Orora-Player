@@ -10,14 +10,69 @@ final class LibraryModel: ObservableObject {
     @Published var search: String = ""
     private var scanTask: Task<Void, Never>?
 
-    // AURORA_MUSIC_ROOT env override lets tests point the scan at a controlled
-    // directory; defaults to ~/Music.
-    let musicRoot: URL = {
+    // Scan roots: ~/Music by default, plus any extra folders the user has
+    // added in Settings (persisted). The AURORA_MUSIC_ROOT env override
+    // replaces everything (test hook).
+    var musicRoot: URL {
         if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
             return URL(fileURLWithPath: override)
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
-    }()
+    }
+
+    private static let rootsKey = "musicRoots.v1"
+    /// User-added folders from Settings (paths, resolved here to URLs).
+    private static let defaultExtraRoots = [
+        "Downloads",
+        "Software/mp3-downloader/downloads",
+    ]
+    @Published var musicRootPaths: [String] = []
+
+    /// Roots may be stored home-relative (first launch defaults) or absolute
+    /// (picked in Settings) — resolve both correctly.
+    static func resolveRoot(_ p: String) -> URL {
+        if p.hasPrefix("/") { return URL(fileURLWithPath: p) }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(p)
+    }
+
+    var allRoots: [URL] {
+        if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
+            return [URL(fileURLWithPath: override)]
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return ([home.appendingPathComponent("Music")] +
+                musicRootPaths.map { Self.resolveRoot($0) })
+    }
+
+    /// (Re)load the folder list from defaults on first launch.
+    var rootNames: String {
+        let names: [String] = [musicRoot.lastPathComponent]
+            + musicRootPaths.map { Self.resolveRoot($0).lastPathComponent }
+        return names.joined(separator: " + ")
+    }
+
+    private func loadRoots() {
+        let saved = UserDefaults.standard.stringArray(forKey: Self.rootsKey)
+        let paths: [String]
+        if let saved, !saved.isEmpty {
+            paths = saved
+        } else {
+            paths = Self.defaultExtraRoots
+            UserDefaults.standard.set(paths, forKey: Self.rootsKey)
+        }
+        // Drop roots that no longer exist on disk.
+        let alive = paths.filter {
+            var d: ObjCBool = false
+            return FileManager.default.fileExists(
+                atPath: Self.resolveRoot($0).path, isDirectory: &d) && d.boolValue
+        }
+        musicRootPaths = alive
+    }
+
+    func setMusicRoots(_ paths: [String]) {
+        musicRootPaths = paths
+        UserDefaults.standard.set(paths, forKey: Self.rootsKey)
+    }
 
     var filteredSongs: [Song] {
         guard !search.isEmpty else { return songs }
@@ -32,6 +87,7 @@ final class LibraryModel: ObservableObject {
     init() {
         loadPlaylists()
         loadImported()
+        loadRoots()
     }
 
     // MARK: User-imported songs (when ~/Music is inaccessible)
@@ -111,34 +167,35 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    /// Scans ~/Music (synchronous; safe on any thread) and merges with imported songs.
+    /// Scans ALL roots (~/Music + user-added folders) synchronously and merges
+    /// with imported songs. Per-root access check; duplicates are dropped.
     @discardableResult
     func rescan() -> [Song] {
         let fm = FileManager.default
-        let root = musicRoot
-        var dir: ObjCBool = false
-        guard fm.fileExists(atPath: root.path, isDirectory: &dir), dir.boolValue,
-              accessOK else {
-            return songs
-        }
         // New SDK: UTType(importedAs:) is non-optional.
         let mp3 = UTType(importedAs: "audio/mpeg")
         var out: [Song] = []
-        if let en = fm.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) {
-            for case let url as URL in en {
-                let ext = url.pathExtension.lowercased()
-                let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
-                let ok = ext == "mp3" || contentType == mp3
-                guard ok else { continue }
-                let dur = Self.probeDuration(url)
-                let tags = Self.probeTags(url)
-                out.append(Song(id: UUID(), url: url,
-                                 title: tags.0, artist: tags.1, album: tags.2,
-                                 duration: dur))
+        var seen = Set<String>()
+        for root in allRoots {
+            var dir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &dir), dir.boolValue,
+                  accessOK(root) else { continue }
+            if let en = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) {
+                for case let url as URL in en {
+                    let ext = url.pathExtension.lowercased()
+                    let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+                    let ok = ext == "mp3" || contentType == mp3
+                    guard ok, !seen.contains(url.path) else { continue }
+                    seen.insert(url.path)
+                    let (dur, tags) = Self.probe(url)
+                    out.append(Song(id: UUID(), url: url,
+                                     title: tags.0, artist: tags.1, album: tags.2,
+                                     duration: dur))
+                }
             }
         }
         // Stable ordering: keep imported songs first, then the library by album/title.
@@ -168,7 +225,7 @@ final class LibraryModel: ObservableObject {
                 model.objectWillChange.send()
                 if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
                     let first = result.isEmpty ? "" : " first=\(result.first!.title)"
-                    NSLog("AURORA scan finished count=%d%@", result.count, first)
+                    SpectrumAnalyzer.debugLog(String(format: "AURORA scan finished count=%d%@", result.count, first))
                 }
                 done?(model.songs.isEmpty)
             }
@@ -176,12 +233,37 @@ final class LibraryModel: ObservableObject {
         scanTask = task
     }
 
-    private var accessOK: Bool {
+    private func accessOK(_ root: URL) -> Bool {
         let fm = FileManager.default
-        let root = musicRoot
         var dir: ObjCBool = false
         guard fm.fileExists(atPath: root.path, isDirectory: &dir), dir.boolValue else { return false }
         return (try? fm.contentsOfDirectory(atPath: root.path)) != nil
+    }
+
+    /// One AVURLAsset load per file (duration + tags together — halves the
+    /// metadata I/O per song, which matters at 300+ files).
+    static func probe(_ url: URL) -> (Double?, (String, String, String)) {
+        let asset = AVURLAsset(url: url)
+        let d = asset.duration.seconds
+        let dur = d.isFinite && d >= 0 ? d : nil
+        let fallback = url.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "^\\d{1,3}\\s+", with: "", options: .regularExpression)
+        var title = fallback
+        var artist = "Unknown Artist"
+        var album = "Unknown Album"
+        // Match on rawValue strings — the commonKey Swift spellings were renamed
+        // across SDKs, but the raw values are stable.
+        for item in asset.metadata {
+            let key = item.commonKey?.rawValue ?? ""
+            let val = item.stringValue ?? ""
+            switch key {
+            case "title":  if !val.isEmpty { title = val }
+            case "artist": if !val.isEmpty { artist = val }
+            case "album":  if !val.isEmpty { album = val }
+            default: break
+            }
+        }
+        return (dur, (title, artist, album))
     }
 
     static func probeDuration(_ url: URL) -> Double? {

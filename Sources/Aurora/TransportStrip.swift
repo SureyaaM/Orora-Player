@@ -12,36 +12,44 @@ struct TransportStrip: View {
     @StateObject private var local = TransportLocal()
 
     private var main: Color { app.settings.mainColor }
+    private var panel: Color { app.settings.panelColor }
+    private var border: Color { app.settings.panelBorder }
 
     var body: some View {
-        HStack(spacing: 18) {
-            // Now playing card
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(LinearGradient(colors: [Color(hex: "#182238"), Color(hex: "#101522")],
-                                          startPoint: .top, endPoint: .bottom))
-                    .frame(width: 52, height: 52)
-                    .overlay {
-                        Image(systemName: app.currentSong == nil ? "music.note" : (app.engine.isPlaying ? "waveform" : "pause.fill"))
-                            .font(.system(size: 20))
-                            .foregroundStyle(main)
+        // Two rows: [now playing | buttons] over [time ————— scrubber ————— time].
+        // A single row needs ~640 pt and clipped at any realistic window size;
+        // the full-width scrubber row keeps every control visible down to a
+        // compact window.
+        VStack(spacing: 12) {
+            HStack(spacing: 18) {
+                // Now playing card
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(LinearGradient(colors: [border.opacity(0.55), panel],
+                                              startPoint: .top, endPoint: .bottom))
+                        .frame(width: 52, height: 52)
+                        .overlay {
+                            Image(systemName: app.currentSong == nil ? "music.note" : (app.engine.isPlaying ? "waveform" : "pause.fill"))
+                                .font(.system(size: 20))
+                                .foregroundStyle(main)
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.currentSong?.title ?? "Nothing playing")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#E8EDF5"))
+                            .lineLimit(1)
+                        Text(app.currentSong?.artist ?? "Pick a song from the sidebar")
+                            .font(.caption)
+                            .foregroundStyle(Color(hex: "#8A94A8"))
+                            .lineLimit(1)
                     }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(app.currentSong?.title ?? "Nothing playing")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(hex: "#E8EDF5"))
-                        .lineLimit(1)
-                    Text(app.currentSong?.artist ?? "Pick a song from the sidebar")
-                        .font(.caption)
-                        .foregroundStyle(Color(hex: "#8A94A8"))
-                        .lineLimit(1)
+                    Spacer(minLength: 8)
                 }
-                Spacer(minLength: 8)
-            }
-            .frame(width: 240, alignment: .leading)
+                .frame(minWidth: 120, idealWidth: 240, maxWidth: 340, alignment: .leading)
 
-            // Transport + scrubber
-            VStack(spacing: 8) {
+                Spacer(minLength: 8)
+
+                // Transport buttons
                 HStack(spacing: 16) {
                     Toggle("", isOn: Binding(
                         get: { app.settings.shuffle },
@@ -96,26 +104,28 @@ struct TransportStrip: View {
                     .toggleStyle(SpotifyShuffleStyle(accent: main))
                     .tint(main)
                     .help("Blend songs (crossfade between tracks)")
-
-                    Spacer(minLength: 4)
-
-                    Text(timeText(app.engine.currentTime, paused: true))
-                        .font(.caption2).monospacedDigit()
-                        .foregroundStyle(Color(hex: "#8A94A8"))
-                    scrubber
-                    Text("-" + timeText(max(0, app.engine.duration - app.engine.currentTime)))
-                        .font(.caption2).monospacedDigit()
-                        .foregroundStyle(Color(hex: "#8A94A8"))
-                        .frame(width: 42, alignment: .trailing)
                 }
+            }
+
+            // Scrubber row
+            HStack(spacing: 12) {
+                Text(timeText(app.engine.currentTime, paused: true))
+                    .font(.caption2).monospacedDigit()
+                    .foregroundStyle(Color(hex: "#8A94A8"))
+                    .frame(width: 42, alignment: .leading)
+                scrubber
+                Text("-" + timeText(max(0, app.engine.duration - app.engine.currentTime)))
+                    .font(.caption2).monospacedDigit()
+                    .foregroundStyle(Color(hex: "#8A94A8"))
+                    .frame(width: 42, alignment: .trailing)
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 14)
-                .fill(Color(hex: "#11151F"))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(hex: "#1B2436"), lineWidth: 1))
+                .fill(panel)
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(border, lineWidth: 1))
         )
     }
 
@@ -124,7 +134,7 @@ struct TransportStrip: View {
             let w = geo.size.width
             let frac = app.engine.duration > 0 ? min(1, app.engine.currentTime / app.engine.duration) : 0
             ZStack(alignment: .leading) {
-                Capsule().fill(Color(hex: "#232C3E")).frame(height: 4)
+                Capsule().fill(border).frame(height: 4)
                 Capsule().fill(main).frame(width: w * CGFloat(frac), height: 4)
                 Circle()
                     .fill(main)
@@ -147,7 +157,7 @@ struct TransportStrip: View {
             )
         }
         .frame(height: 11)
-        .frame(minWidth: 160)
+        .frame(minWidth: 80, maxWidth: .infinity)
     }
 
     private func timeText(_ s: Double, paused: Bool = false) -> String {

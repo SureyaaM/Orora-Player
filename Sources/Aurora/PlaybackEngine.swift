@@ -77,6 +77,10 @@ final class Channel {
     /// Linear volume ramp on this channel's mixer, at 60 Hz (main thread).
     func ramp(to target: Float, over secs: Double) {
         cancelRamp()
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog(String(format: "AURORA ramp start target=%.2f over=%.2f isMain=%d cur=%.2f",
+                                       target, secs, Thread.isMainThread ? 1 : 0, mixer.volume))
+        }
         guard secs > 0.01 else { mixer.volume = target; return }
         let steps = max(2, Int(secs * 60))
         let start = mixer.volume
@@ -86,6 +90,9 @@ final class Channel {
             i += 1
             let f = min(1, Double(i) / Double(steps))
             self.mixer.volume = start + (target - start) * Float(f)
+            if i == 1, ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                SpectrumAnalyzer.debugLog(String(format: "AURORA ramp first step isMain=%d vol=%.3f", Thread.isMainThread ? 1 : 0, self.mixer.volume))
+            }
             if f >= 1 { t.invalidate() }
         }
     }
@@ -131,25 +138,35 @@ final class PlaybackEngine: ObservableObject {
     }
 
     private func configure() {
-        let fmt = engine.mainMixerNode.outputFormat(forBus: 0)
-
+        // Bootstrap wiring with the (placeholder) pre-start format: the engine
+        // refuses to start an unconnected graph. These are re-connected below
+        // with the REAL post-start format.
+        let pre = engine.mainMixerNode.outputFormat(forBus: 0)
         for ch in [channelA, channelB] {
             engine.attach(ch.player)
             engine.attach(ch.mixer)
-            // connect() makes AVAudioPlayerNode resample any scheduled file to
-            // `fmt`, so we wire once (engine-standard format) and never rewire.
-            engine.connect(ch.player, to: ch.mixer, format: fmt)
-            engine.connect(ch.mixer, to: engine.mainMixerNode, format: fmt)
+            engine.connect(ch.player, to: ch.mixer, format: pre)
+            engine.connect(ch.mixer, to: engine.mainMixerNode, format: pre)
             ch.mixer.volume = (ch === channelA) ? 1 : 0
             ch.player.volume = 1
         }
 
-        // Install the spectrum tap AFTER the engine is running: before start, the
-        // main-mixer output format reports a 0 sample rate, and a tap installed
-        // with that 0-rate format keeps delivering 0-rate buffers (→ a flat
-        // visualizer even while audio plays). Starting first makes the format real.
         do { try engine.start() }
-        catch { NSLog("Aurora: engine failed to start: \(error)") }
+        catch { SpectrumAnalyzer.debugLog("Aurora: engine failed to start: \(error)") }
+
+        // Start FIRST, then re-wire: before start the main-mixer output format
+        // is a 44.1 kHz placeholder, but the device negotiates its real rate
+        // at start time (often 48 kHz). Connections made with the pre-start
+        // format leave the mixer inputs mismatched against the 48/96 kHz
+        // output and Core Audio silently drops them — the engine runs but
+        // renders total silence (and the post-start spectrum tap sees zeros).
+        let fmt = engine.mainMixerNode.outputFormat(forBus: 0)
+        for ch in [channelA, channelB] {
+            engine.connect(ch.mixer, to: engine.mainMixerNode, format: fmt)
+            // Placeholder: `play()` re-wires each channel's player with the
+            // loaded file's own format (rate + channels) before scheduling.
+            engine.connect(ch.player, to: ch.mixer, format: fmt)
+        }
         spectrum?.installTap(on: engine.mainMixerNode)
 
         // End-of-track routing. `endSegment` already hops to main; the guard
@@ -173,15 +190,42 @@ final class PlaybackEngine: ObservableObject {
     /// Play `url` on the inactive channel, fading it in over `fade` seconds and
     /// fading the current channel out over the same span (a crossfade). With
     /// `fade == 0` the current channel is muted immediately (a hard cut).
+    /// `AVAudioEngine` can stop on its own (output-device changes, sample-rate
+    /// renegotiation, a failed `start()` after an interruption). A `player.play()`
+    /// on a stopped engine looks active but renders silence — so every transport
+    /// entry point re-arms the engine first.
+    private func ensureEngineRunning() {
+        guard !engine.isRunning else { return }
+        SpectrumAnalyzer.debugLog("AURORA engine not running — restarting")
+        do {
+            try engine.start()
+            // Re-negotiate formats after a cold start (pre-start formats are
+            // stale until the device commits its rate).
+            let fmt = engine.mainMixerNode.outputFormat(forBus: 0)
+            for ch in [channelA, channelB] {
+                engine.connect(ch.mixer, to: engine.mainMixerNode, format: fmt)
+            }
+        } catch {
+            SpectrumAnalyzer.debugLog("Aurora: engine restart failed: \(error)")
+        }
+    }
+
     func play(url: URL? = nil, fade: Double = 0) {
-        guard let url else { resume(); return }
+        guard let url else { ensureEngineRunning(); resume(); return }
+        ensureEngineRunning()
         guard let file = try? AVAudioFile(forReading: url) else {
-            NSLog("Aurora: could not read \(url.path)")
+            SpectrumAnalyzer.debugLog("Aurora: could not read \(url.path)")
             return
         }
         let old = active
         let new = (old === channelA) ? channelB : channelA
         new.file = file
+        // Re-wire with the FILE's own format (rate + channel count) so the
+        // player always renders what it's scheduled; the channel mixer up- or
+        // down-mixes and resamples to the device rate on the way to the main
+        // mixer. (A player connected to a fixed 48 kHz stereo format and fed a
+        // 44.1 kHz mono file renders silence — channel-count mismatch.)
+        engine.connect(new.player, to: new.mixer, format: file.processingFormat)
         new.mixer.volume = 0
         new.load(file, from: 0)   // load() cancels any stale ramp, stops, reschedules
         duration = Double(file.length) / file.processingFormat.sampleRate
@@ -216,6 +260,7 @@ final class PlaybackEngine: ObservableObject {
     }
 
     func resume() {
+        ensureEngineRunning()
         var resumed = false
         for ch in [channelA, channelB] {
             if ch.file != nil, !ch.dataEnded, !ch.player.isPlaying {
@@ -240,5 +285,21 @@ final class PlaybackEngine: ObservableObject {
 
     func setVolume(_ v: Float) {
         engine.mainMixerNode.volume = min(1, max(0, v))
+    }
+
+    /// One-line graph state for AURORA_DEBUG silencing investigations.
+    func diagString() -> String {
+        func desc(_ ch: Channel, _ name: String) -> String {
+            let pf = ch.player.outputFormat(forBus: 0)
+            let mf = ch.mixer.outputFormat(forBus: 0)
+            let last = ch.player.lastRenderTime
+            let pt = last.flatMap { ch.player.playerTime(forNodeTime: $0) }
+            let t = pt.map { Double($0.sampleTime) / max(1, $0.sampleRate) } ?? -1
+            return "\(name): pFmt=\(Int(pf.sampleRate))/\(Int(pf.channelCount)) mFmt=\(Int(mf.sampleRate))/\(Int(mf.channelCount)) mVol=\(String(format: "%.2f", ch.mixer.volume)) playing=\(ch.player.isPlaying) t=\(String(format: "%.2f", t))"
+        }
+        let mf = engine.mainMixerNode.outputFormat(forBus: 0)
+        return String(format: "MAIN rate=%.0f ch=%d vol=%.2f | %@ | %@ | running=%d",
+                      mf.sampleRate, mf.channelCount, engine.mainMixerNode.volume,
+                      desc(channelA, "A"), desc(channelB, "B"), engine.isRunning ? 1 : 0)
     }
 }
