@@ -30,9 +30,8 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .background(
-            RadialGradient(colors: [app.settings.bgTop, app.settings.bgBottom],
-                           center: .top, startRadius: 0, endRadius: 700)
-                .ignoresSafeArea()
+            // Deep black — OLED pixels off. Themes never tint the background.
+            Color.black.ignoresSafeArea()
         )
         .onAppear {
             ui.window = NSApp.keyWindow ?? NSApp.windows.first

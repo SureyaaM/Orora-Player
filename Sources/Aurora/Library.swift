@@ -15,7 +15,7 @@ final class LibraryModel: ObservableObject {
     // replaces everything (test hook).
     var musicRoot: URL {
         if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
-            return URL(fileURLWithPath: override)
+            return URL(fileURLWithPath: override).resolvingSymlinksInPath()
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
     }
@@ -31,13 +31,13 @@ final class LibraryModel: ObservableObject {
     /// Roots may be stored home-relative (first launch defaults) or absolute
     /// (picked in Settings) — resolve both correctly.
     static func resolveRoot(_ p: String) -> URL {
-        if p.hasPrefix("/") { return URL(fileURLWithPath: p) }
+        if p.hasPrefix("/") { return URL(fileURLWithPath: p).resolvingSymlinksInPath() }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(p)
     }
 
     var allRoots: [URL] {
         if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
-            return [URL(fileURLWithPath: override)]
+            return [URL(fileURLWithPath: override).resolvingSymlinksInPath()]
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
         return ([home.appendingPathComponent("Music")] +
@@ -135,9 +135,39 @@ final class LibraryModel: ObservableObject {
         savePlaylists()
     }
 
+    // MARK: Stable song identity
+
+    /// Song ids are STABLE per file path (persisted), so a re-scan keeps the
+    /// same UUIDs. Rescans therefore never break the now-playing highlight,
+    /// queue position, or playlist references — the UI must not "jump" when a
+    /// scan finishes mid-playback.
+    private static let songIDKey = "songIDs.v1"
+    private var idMap: [String: String]?
+
+    /// UUID for a file path: the persisted one, or a freshly minted (and
+    /// persisted) one. Safe to call repeatedly — the map is cached and the
+    /// defaults are written at most once per batch.
+    func stableID(for url: URL) -> UUID {
+        let path = url.path
+        if idMap == nil {
+            idMap = (UserDefaults.standard.dictionary(forKey: Self.songIDKey) as? [String: String]) ?? [:]
+        }
+        if let str = idMap?[path], let u = UUID(uuidString: str) { return u }
+        let u = UUID()
+        idMap?[path] = u.uuidString
+        UserDefaults.standard.set(idMap, forKey: Self.songIDKey)
+        return u
+    }
+
+    /// Refresh the id cache (call before a batch, e.g. a scan).
+    func primeIDCache() {
+        idMap = (UserDefaults.standard.dictionary(forKey: Self.songIDKey) as? [String: String]) ?? [:]
+    }
+
     // MARK: Imported songs persistence (when ~/Music is inaccessible)
 
     private struct ImportedDTO: Codable {
+        var id: UUID?          // added later; old saves decode with nil
         var path: String
         var title: String
         var artist: String
@@ -151,8 +181,8 @@ final class LibraryModel: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: Self.importedKey),
               let list = try? JSONDecoder().decode([ImportedDTO].self, from: data) else { return }
         for d in list {
-            let u = URL(fileURLWithPath: d.path)
-            var s = Song(id: UUID(), url: u, title: d.title, artist: d.artist, album: d.album, duration: d.duration)
+            let u = URL(fileURLWithPath: d.path).resolvingSymlinksInPath()
+            var s = Song(id: d.id ?? stableID(for: u), url: u, title: d.title, artist: d.artist, album: d.album, duration: d.duration)
             s.isImported = true
             addSong(s)
         }
@@ -160,7 +190,7 @@ final class LibraryModel: ObservableObject {
 
     func saveImported() {
         let dtos = songs.filter { $0.isImported }.map {
-            ImportedDTO(path: $0.url.path, title: $0.title, artist: $0.artist, album: $0.album, duration: $0.duration)
+            ImportedDTO(id: $0.id, path: $0.url.path, title: $0.title, artist: $0.artist, album: $0.album, duration: $0.duration)
         }
         if let data = try? JSONEncoder().encode(dtos) {
             UserDefaults.standard.set(data, forKey: Self.importedKey)
@@ -176,6 +206,7 @@ final class LibraryModel: ObservableObject {
         let mp3 = UTType(importedAs: "audio/mpeg")
         var out: [Song] = []
         var seen = Set<String>()
+        primeIDCache()
         for root in allRoots {
             var dir: ObjCBool = false
             guard fm.fileExists(atPath: root.path, isDirectory: &dir), dir.boolValue,
@@ -185,14 +216,17 @@ final class LibraryModel: ObservableObject {
                 includingPropertiesForKeys: [.isRegularFileKey],
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]
             ) {
-                for case let url as URL in en {
+                for case let url0 as URL in en {
+                    // Canonicalize (/tmp → /private/tmp, …) so path-based
+                    // dedupe and stable IDs agree across import/scan/restore.
+                    let url = url0.resolvingSymlinksInPath()
                     let ext = url.pathExtension.lowercased()
                     let contentType = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
                     let ok = ext == "mp3" || contentType == mp3
                     guard ok, !seen.contains(url.path) else { continue }
                     seen.insert(url.path)
                     let (dur, tags) = Self.probe(url)
-                    out.append(Song(id: UUID(), url: url,
+                    out.append(Song(id: stableID(for: url), url: url,
                                      title: tags.0, artist: tags.1, album: tags.2,
                                      duration: dur))
                 }
@@ -201,6 +235,9 @@ final class LibraryModel: ObservableObject {
         // Stable ordering: keep imported songs first, then the library by album/title.
         let foundPaths = Set(out.map { $0.url.path })
         let imported = songs.filter { $0.isImported && !foundPaths.contains($0.url.path) }
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA union: preScan=\(songs.count) imported=\(imported.map { $0.url.lastPathComponent }.joined(separator: ",")) found=\(out.map { $0.url.lastPathComponent }.joined(separator: ","))")
+        }
         var result = imported
         result.append(contentsOf: out)
         result.sort {
@@ -308,7 +345,7 @@ final class LibraryModel: ObservableObject {
     var recentlyPlayed: [Song] {
         let paths = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
         return paths.compactMap { p in
-            let u = URL(fileURLWithPath: p)
+            let u = URL(fileURLWithPath: p).resolvingSymlinksInPath()
             return songs.first { $0.url.path == p } ??
                    Song(id: UUID(), url: u, title: u.deletingPathExtension().lastPathComponent,
                         artist: "Unknown Artist", album: "Unknown Album", duration: nil)

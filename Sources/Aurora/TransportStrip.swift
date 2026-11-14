@@ -11,7 +11,7 @@ struct TransportStrip: View {
     @EnvironmentObject var app: AppModel
     @StateObject private var local = TransportLocal()
 
-    private var main: Color { app.settings.mainColor }
+    private var accent: Color { app.settings.accent }
     private var panel: Color { app.settings.panelColor }
     private var border: Color { app.settings.panelBorder }
 
@@ -31,7 +31,7 @@ struct TransportStrip: View {
                         .overlay {
                             Image(systemName: app.currentSong == nil ? "music.note" : (app.engine.isPlaying ? "waveform" : "pause.fill"))
                                 .font(.system(size: 20))
-                                .foregroundStyle(main)
+                                .foregroundStyle(accent)
                         }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(app.currentSong?.title ?? "Nothing playing")
@@ -44,6 +44,12 @@ struct TransportStrip: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    if !app.queue.isEmpty, app.currentSong != nil {
+                        // Queue position, Spotify-style: "5/215" = 5th of 215.
+                        Text("\(app.queueIndex + 1)/\(app.queue.count)")
+                            .font(.caption2).monospacedDigit()
+                            .foregroundStyle(Color(hex: "#5A6478"))
+                    }
                 }
                 .frame(minWidth: 120, idealWidth: 240, maxWidth: 340, alignment: .leading)
 
@@ -56,8 +62,8 @@ struct TransportStrip: View {
                         set: { _ in app.settings.shuffle.toggle() }
                     ))
                     .labelsHidden()
-                    .toggleStyle(SpotifyShuffleStyle(accent: main))
-                    .tint(main)
+                    .toggleStyle(SpotifyShuffleStyle(accent: accent))
+                    .tint(accent)
                     .help("Shuffle")
 
                     Button { app.playPrevious() } label: {
@@ -65,19 +71,22 @@ struct TransportStrip: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color(hex: "#C7D0E0"))
+                    .background(GeoReporter("btn-prev"))
 
                     Button { app.togglePlayPause() } label: {
                         Image(systemName: app.engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 40))
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(main)
+                    .foregroundStyle(accent)
+                    .background(GeoReporter("btn-play"))
 
                     Button { app.playNext() } label: {
                         Image(systemName: "forward.fill").font(.system(size: 18))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color(hex: "#C7D0E0"))
+                    .background(GeoReporter("btn-next"))
 
                     Button {
                         let r = app.settings.repeatMode
@@ -93,28 +102,21 @@ struct TransportStrip: View {
                             }
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(app.settings.repeatMode == .off ? Color(hex: "#5A6478") : main)
+                    .foregroundStyle(app.settings.repeatMode == .off ? Color(hex: "#5A6478") : accent)
                     .help(app.settings.repeatMode.label)
-
-                    Toggle("", isOn: Binding(
-                        get: { app.settings.blend },
-                        set: { _ in app.settings.blend.toggle() }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(SpotifyShuffleStyle(accent: main))
-                    .tint(main)
-                    .help("Blend songs (crossfade between tracks)")
                 }
             }
 
-            // Scrubber row
+            // Scrubber row — the time readouts follow the pointer while
+            // scrubbing (frozen to the drag target), like Spotify.
             HStack(spacing: 12) {
-                Text(timeText(app.engine.currentTime, paused: true))
+                let live = local.dragTime ?? app.engine.currentTime
+                Text(timeText(live, paused: local.dragTime != nil))
                     .font(.caption2).monospacedDigit()
                     .foregroundStyle(Color(hex: "#8A94A8"))
                     .frame(width: 42, alignment: .leading)
                 scrubber
-                Text("-" + timeText(max(0, app.engine.duration - app.engine.currentTime)))
+                Text("-" + timeText(max(0, app.engine.duration - live)))
                     .font(.caption2).monospacedDigit()
                     .foregroundStyle(Color(hex: "#8A94A8"))
                     .frame(width: 42, alignment: .trailing)
@@ -132,18 +134,25 @@ struct TransportStrip: View {
     private var scrubber: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            let frac = app.engine.duration > 0 ? min(1, app.engine.currentTime / app.engine.duration) : 0
+            // While the user is dragging, the pointer owns the position — the
+            // engine's live time is ignored until release. (Reading the engine
+            // during a drag made the knob jerk between the pointer and the
+            // advancing playhead; Spotify freezes the display on the pointer.)
+            let live = local.dragTime ?? app.engine.currentTime
+            let frac = app.engine.duration > 0 ? min(1, live / app.engine.duration) : 0
             ZStack(alignment: .leading) {
                 Capsule().fill(border).frame(height: 4)
-                Capsule().fill(main).frame(width: w * CGFloat(frac), height: 4)
+                Capsule().fill(accent).frame(width: w * CGFloat(frac), height: 4)
                 Circle()
-                    .fill(main)
+                    .fill(accent)
                     .frame(width: 11, height: 11)
-                    .shadow(color: main.opacity(0.7), radius: 4)
+                    .shadow(color: accent.opacity(0.7), radius: 4)
                     .offset(x: w * CGFloat(frac) - 5.5)
                     .opacity(app.engine.duration > 0 ? 1 : 0)
             }
-            .frame(height: 11)
+            .frame(height: 22)   // generous hit zone: the visible bar is 4 pt,
+                                 // but the gesture needs a comfortable target
+            .background(GeoReporter("seek"))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0).onChanged { g in
@@ -156,7 +165,7 @@ struct TransportStrip: View {
                 }
             )
         }
-        .frame(height: 11)
+        .frame(height: 22)
         .frame(minWidth: 80, maxWidth: .infinity)
     }
 
@@ -166,17 +175,20 @@ struct TransportStrip: View {
     }
 }
 
-/// Spotify-style square toggle button.
+/// Spotify-style square toggle button (symbol is parameterized so shuffle and
+/// blend can use distinct glyphs).
 struct SpotifyShuffleStyle: ToggleStyle {
     var accent: Color = .accentColor
+    var symbol: String = "shuffle"
+    var symbolOn: String? = nil
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            Image(systemName: configuration.isOn ? "shuffle.fill" : "shuffle")
+            Image(systemName: configuration.isOn ? (symbolOn ?? symbol) : symbol)
                 .font(.system(size: 15))
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(configuration.isOn ? accent.opacity(0.18) : Color(hex: "#182238"))
+                        .fill(configuration.isOn ? accent.opacity(0.18) : Color(hex: "#1A1D22"))
                 )
                 .foregroundStyle(configuration.isOn ? accent : Color(hex: "#5A6478"))
         }

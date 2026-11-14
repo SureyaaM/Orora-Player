@@ -88,7 +88,7 @@ struct SidebarView: View {
             HStack(spacing: 9) {
                 Image(systemName: icon)
                     .font(.system(size: 14))
-                    .foregroundStyle(active ? app.settings.mainColor : Color(hex: "#8A94A8"))
+                    .foregroundStyle(active ? app.settings.accent : Color(hex: "#8A94A8"))
                 Text(name)
                     .font(.system(size: 13))
                     .foregroundStyle(active ? Color(hex: "#E8EDF5") : Color(hex: "#8A94A8"))
@@ -101,7 +101,7 @@ struct SidebarView: View {
             .padding(.horizontal, 14).padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(active ? Color(hex: "#182238") : Color.clear)
+                    .fill(active ? app.settings.accent.opacity(0.12) : Color.clear)
             )
             .contentShape(Rectangle())
         }
@@ -125,6 +125,13 @@ struct SidebarView: View {
 
 struct SongListView: View {
     @EnvironmentObject var app: AppModel
+    /// Focus intent for the search field. AppKit parks the window's first
+    /// responder on the first text field when the window becomes key, so the
+    /// space bar would be typed into the search box instead of toggling
+    /// playback; we release that focus on launch (and on every play), and the
+    /// model's space-key monitor only exempts the field when the user has
+    /// intentionally focused it.
+    @FocusState private var searchFocused: Bool
 
     var songs: [Song] {
         switch app.selectedSource {
@@ -147,45 +154,81 @@ struct SongListView: View {
                 ))
                 .textFieldStyle(.plain)
                 .font(.caption)
+                .focused($searchFocused)
                 .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: "#0D1220")))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: "#101216")))
                 Image(systemName: "magnifyingglass").font(.caption2).foregroundStyle(Color(hex: "#5A6478"))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
+            .onAppear {
+                // Strip the auto-assigned focus so the space bar toggles
+                // playback (Spotify behavior), not the search box.
+                searchFocused = false
+                app.searchFieldFocused = false
+                NSApp.keyWindow?.makeFirstResponder(NSApp.keyWindow)
+            }
+            .onChange(of: searchFocused) { app.searchFieldFocused = $0 }
+            .onChange(of: app.searchFieldFocused) { newValue in
+                searchFocused = newValue
+                if !newValue { NSApp.keyWindow?.makeFirstResponder(NSApp.keyWindow) }
+            }
+
+            // Play All — plays the current list (what's shown, incl. search) in order.
+            Button {
+                app.playAll()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill").font(.system(size: 10, weight: .bold))
+                    Text("Play All").font(.caption).fontWeight(.semibold)
+                    Spacer()
+                    if !app.sourceSongs.isEmpty {
+                        Text("\(app.sourceSongs.count)").font(.caption2).monospacedDigit()
+                            .foregroundStyle(Color(hex: "#8A94A8"))
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(app.settings.accent.opacity(app.sourceSongs.isEmpty ? 0.05 : 0.16))
+                )
+                .foregroundStyle(app.settings.accent.opacity(app.sourceSongs.isEmpty ? 0.4 : 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(app.sourceSongs.isEmpty)
+            .padding(.horizontal, 12).padding(.bottom, 8)
+            .help("Play every song in this list, in order")
 
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { i, song in
-                        SongRow(index: i + 1, song: song,
-                                isCurrent: app.currentSong?.id == song.id,
-                                isPlaying: app.engine.isPlaying)
-                            // Double-click (anywhere on the row) plays the song.
-                            // This must live on the row itself: a contextMenu
-                            // attached to the SAME view swallows click tracking
-                            // on macOS and kills the tap gesture.
-                            .onTapGesture(count: 2) {
+                        // Single click plays — the same behavior Spotify's
+                        // left pane uses. A Button (not onTapGesture) is the
+                        // reliable click target on macOS: double-tap gestures
+                        // fire erratically in a LazyVStack/ScrollView and
+                        // force-clicks were needed to trigger them.
+                        Button {
+                            app.queue = songs
+                            app.play(song: song)
+                        } label: {
+                            SongRow(index: i + 1, song: song,
+                                     isCurrent: app.currentSong?.id == song.id,
+                                     isPlaying: app.engine.isPlaying)
+                        }
+                        .buttonStyle(.plain)
+                        .background {
+                            if i < 3 { GeoReporter("row\(i)") }
+                        }
+                        .contextMenu {
+                            Button("Play", systemImage: "play.fill") {
                                 app.queue = songs
                                 app.play(song: song)
                             }
-                            // Context menu on a NARROW trailing zone only, so the
-                            // row's double-tap still works where users actually
-                            // click (the title area).
-                            .overlay(alignment: .trailing) {
-                                Color.clear
-                                    .frame(width: 34)
-                                    .contentShape(Rectangle())
-                                    .contextMenu {
-                                        Button("Play", systemImage: "play.fill") {
-                                            app.queue = songs
-                                            app.play(song: song)
-                                        }
-                                        ForEach(app.library.playlists) { pl in
-                                            Button("Add to \(pl.name)", systemImage: "plus") {
-                                                app.addToPlaylist(song, playlistID: pl.id.uuidString)
-                                            }
-                                        }
-                                    }
+                            ForEach(app.library.playlists) { pl in
+                                Button("Add to \(pl.name)", systemImage: "plus") {
+                                    app.addToPlaylist(song, playlistID: pl.id.uuidString)
+                                }
                             }
+                        }
                     }
                 }
                 .padding(.horizontal, 6)
@@ -208,7 +251,7 @@ struct SongRow: View {
                     HStack(spacing: 2) {
                         ForEach(0..<3) { i in
                             Capsule()
-                                .fill(app.settings.mainColor)
+                                .fill(app.settings.accent)
                                 .frame(width: 2.5, height: [6, 11, 5][i])
                                 .transition(.scale)
                         }
@@ -225,7 +268,7 @@ struct SongRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title)
                     .font(.system(size: 12.5))
-                    .foregroundStyle(isCurrent ? app.settings.mainColor : Color(hex: "#E8EDF5"))
+                    .foregroundStyle(isCurrent ? app.settings.accent : Color(hex: "#E8EDF5"))
                     .lineLimit(1)
                 Text(song.artist)
                     .font(.caption2)
@@ -240,7 +283,7 @@ struct SongRow: View {
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(isCurrent ? Color(hex: "#182238") : Color.clear)
+                .fill(isCurrent ? app.settings.accent.opacity(0.12) : Color.clear)
         )
         .contentShape(Rectangle())
     }

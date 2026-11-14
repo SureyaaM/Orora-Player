@@ -23,6 +23,35 @@ final class Channel {
     var sampleRate: Double = 44100
     var onFinished: (() -> Void)?
 
+    /// Base position (file seconds) of the current segment.
+    private var posBase: Double = 0
+    /// Wall-clock instant the current playback (re)started. Position while
+    /// playing = posBase + (now - clockRef). Deliberately NOT derived from
+    /// `playerTime(forNodeTime: lastRenderTime)`: right after a (re)schedule
+    /// that readout is a race — it briefly still reflects the PREVIOUS
+    /// segment (or a rate-mismatched conversion), so the transport time and
+    /// knob snapped back to the start even though the audio was at the seek
+    /// target. A monotonic wall clock is immune to all of that.
+    private var clockRef: CFTimeInterval = CACurrentMediaTime()
+
+    /// Current playback position in FILE seconds.
+    var time: Double {
+        var t = posBase
+        if player.isPlaying {
+            t += CACurrentMediaTime() - clockRef
+        }
+        if let file, file.processingFormat.sampleRate > 0 {
+            let dur = Double(file.length) / file.processingFormat.sampleRate
+            return max(0, min(dur, t))
+        }
+        return max(0, t)
+    }
+
+    /// Call right before `player.pause()` — freeze the position.
+    func notePaused() { posBase = time }
+    /// Call right before `player.play()` — restart the clock.
+    func noteResumed() { clockRef = CACurrentMediaTime() }
+
     /// True once the currently-scheduled segment's data has fully played back.
     /// Lets the engine tell a natural track end from a channel being reloaded.
     private(set) var dataEnded = false
@@ -39,13 +68,25 @@ final class Channel {
 
     /// The scheduled segment's data has fully played back. Main thread.
     private func endSegment() {
+        // Idempotent: AVFoundation can deliver the completion more than once
+        // for the same segment (a double-fire would advance the queue twice
+        // and "skip" a song at random).
+        guard !dataEnded else { return }
         cancelRamp()
         dataEnded = true
+        // Bump the id FIRST so a completion fired by the stop() below is seen
+        // as stale and rejected (no double onFinished → no phantom advance).
+        segmentID += 1
+        // A finished AVAudioPlayerNode keeps reporting isPlaying == true even
+        // after its data is exhausted — without this stop, the transport shows
+        // a pause button and a time counter that runs away forever (16:13 /
+        // -0:00), and controls look broken.
+        player.stop()
         onFinished?()
     }
 
-    /// Schedule `file` from `seconds` and start playing it.
-    private func schedule(_ file: AVAudioFile, from seconds: Double) {
+    /// Schedule `file` from `seconds`; start playback when `autoplay`.
+    private func schedule(_ file: AVAudioFile, from seconds: Double, autoplay: Bool = true) {
         sampleRate = file.processingFormat.sampleRate
         let start = AVAudioFramePosition(max(0, seconds * sampleRate))
         let remaining = AVAudioFrameCount(max(0, file.length - start))
@@ -59,7 +100,9 @@ final class Channel {
             guard let self, self.segmentID == id else { return }   // stale callback
             DispatchQueue.main.async { self.endSegment() }
         }
-        player.play()
+        posBase = seconds
+        clockRef = CACurrentMediaTime()
+        if autoplay { player.play() }
     }
 
     /// Load `file`, play from `seconds`.
@@ -68,10 +111,11 @@ final class Channel {
         schedule(file, from: seconds)
     }
 
-    /// Reschedule from `seconds` (used for seek). Keeps playing.
-    func seek(to seconds: Double) {
+    /// Reschedule from `seconds` (used for seek). Keeps the play/pause state —
+    /// scrubbing a paused track stays paused (Spotify behavior).
+    func seek(to seconds: Double, playing: Bool) {
         guard let file else { return }
-        schedule(file, from: seconds)
+        schedule(file, from: seconds, autoplay: playing)
     }
 
     /// Linear volume ramp on this channel's mixer, at 60 Hz (main thread).
@@ -100,14 +144,6 @@ final class Channel {
     func cancelRamp() {
         rampTimer?.invalidate()
         rampTimer = nil
-    }
-
-    /// Current position in seconds (0 when not rendering).
-    var time: Double {
-        guard let last = player.lastRenderTime,
-              let pt = player.playerTime(forNodeTime: last),
-              pt.sampleRate > 0 else { return 0 }
-        return max(0, Double(pt.sampleTime) / pt.sampleRate)
     }
 }
 
@@ -179,9 +215,19 @@ final class PlaybackEngine: ObservableObject {
         }
     }
 
-    /// Recompute the position readout from the active channel (AppModel's timer calls this).
+    /// The channel that is AUDIBLE right now (highest mixer volume) — the
+    /// one to read the position from / seek. During a crossfade the louder
+    /// side dominates, so this never shows the faded-out song's time.
+    private var audibleChannel: Channel? {
+        let a = channelA.mixer.volume, b = channelB.mixer.volume
+        guard a > 0 || b > 0 else { return nil }
+        return a >= b ? channelA : channelB
+    }
+
+    /// Recompute the position readout from the audible channel (AppModel's
+    /// timer calls this).
     func refreshTime() {
-        if isPlaying, let a = active { currentTime = a.time }
+        if isPlaying, let a = audibleChannel { currentTime = a.time }
         objectWillChange.send()
     }
 
@@ -252,9 +298,11 @@ final class PlaybackEngine: ObservableObject {
     func pause() {
         for ch in [channelA, channelB] {
             if ch.file != nil, !ch.dataEnded, ch.player.isPlaying {
+                ch.notePaused()
                 ch.player.pause()
             }
         }
+        if isPlaying { SpectrumAnalyzer.debugLog("AURORA pause") }
         isPlaying = false
         objectWillChange.send()
     }
@@ -264,21 +312,39 @@ final class PlaybackEngine: ObservableObject {
         var resumed = false
         for ch in [channelA, channelB] {
             if ch.file != nil, !ch.dataEnded, !ch.player.isPlaying {
+                ch.noteResumed()
                 ch.player.play()
                 resumed = true
             }
         }
+        if resumed { SpectrumAnalyzer.debugLog("AURORA resume") }
         guard resumed else { return }
         isPlaying = true
         objectWillChange.send()
     }
 
-    func seek(to seconds: Double) {
-        guard let a = active else { return }
-        let target = max(0, min(duration, seconds))
-        if a.player.isPlaying || isPlaying {
-            a.seek(to: target)
+    /// Called when the queue is exhausted: clear ALL playback state so the
+    /// transport reads as a fresh start — play triangle, 0:00, empty scrubber,
+    /// nothing "playing". (A leftover isPlaying=true made the controls look
+    /// broken afterwards.)
+    func clearPlayback() {
+        for ch in [channelA, channelB] {
+            if ch.player.isPlaying { ch.player.stop() }
         }
+        currentTime = 0
+        duration = 0
+        if isPlaying { SpectrumAnalyzer.debugLog("AURORA pause") }
+        isPlaying = false
+        objectWillChange.send()
+    }
+
+    /// Seek the active channel. Works while playing AND while paused (Spotify
+    /// allows both) — so no isPlaying gate.
+    func seek(to seconds: Double) {
+        guard let a = audibleChannel ?? active, a.file != nil else { return }
+        let target = max(0, min(max(0, duration), seconds))
+        a.seek(to: target, playing: isPlaying)
+        SpectrumAnalyzer.debugLog(String(format: "AURORA seek t=%.1f (dur=%.1f)", target, duration))
         currentTime = target
         objectWillChange.send()
     }

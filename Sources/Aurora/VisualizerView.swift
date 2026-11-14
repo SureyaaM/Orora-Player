@@ -56,61 +56,80 @@ struct VisualizerView: View {
         let settings = app.settings
         let spec = app.spectrum
 
-        let pad: CGFloat = 16
+        let pad: CGFloat = 12
         let w = size.width - pad * 2
         let h = size.height - pad * 2
-        guard w > 20, h > 20 else { return }
+        guard w > 60, h > 40 else { return }
 
         let main = settings.mainColor
         let peak = settings.peakColor
 
-        // Faint horizontal gridlines (VFD phosphor segments)
-        for i in 1..<8 {
-            let y = pad + h * CGFloat(i) / 8
-            var line = Path()
-            line.move(to: CGPoint(x: pad, y: y))
-            line.addLine(to: CGPoint(x: pad + w, y: y))
-            ctx.stroke(line, with: .color(settings.panelBorder.opacity(0.45)), lineWidth: 1)
+        // --- LED-segment geometry (Sony VX-555 / Vio look) -------------------
+        // 25 columns of small rectangles, aspect 4:1 (wider than tall), all
+        // the SAME size. The column count is fixed at 25; the number of
+        // SEGMENT ROWS adapts to the panel so the display fills the space:
+        // wide panels get more (shorter) rows, tall panels fewer. Everything
+        // is derived from one segment height, so the 4:1 ratio and the
+        // "identical segments" rule hold at every window size.
+        //
+        // Nothing is drawn where the level is zero — a quiet track shows a
+        // blank panel (no "LED off" grid); segments only appear as music
+        // plays, from the bottom up.
+        let n = spec.displayBands.count
+        let gap: CGFloat = 0.5, rowGap: CGFloat = 0.5   // in segment-height units
+        let widthUnits = CGFloat(n) * 4 + CGFloat(n - 1) * gap   // total width in segH units
+        let segH_w = w / widthUnits                 // size that fills the WIDTH
+        let segH_h8 = h / (8 * (1 + rowGap))       // size that fills the HEIGHT with 8 rows
+
+        var segH: CGFloat
+        var rows: Int
+        if segH_w <= segH_h8 {
+            // Wide/normal panel: width binds; choose rows that fill the height.
+            // No tight cap here: segment size is set by the WIDTH, so adding
+            // rows just fills vertical space (this is what made the old 48-cap
+            // leave dead bands of black above/below on wide windows).
+            segH = segH_w
+            rows = min(max(Int(h / ((1 + rowGap) * segH)), 8), 120)
+        } else {
+            // Tall/narrow panel: height binds with the base 8-row look.
+            segH = segH_h8
+            rows = 8
         }
 
-        let n = spec.displayBands.count
-        let gap: CGFloat = min(5, max(2, w * 0.006))
-        let bw = (w - gap * CGFloat(n - 1)) / CGFloat(n)
-        let peakGap: CGFloat = 3                 // gap between column top and peak block
-        let peakH = max(3, min(14, h * 0.05))   // peak block height
+        let bw = segH * 4                          // 4:1
+        let bandGap = segH * gap
+        let rGap = segH * rowGap
+        let colH = CGFloat(rows) * segH + CGFloat(rows - 1) * rGap
+        let totalW = bw * CGFloat(n) + bandGap * CGFloat(n - 1)
+        let originX = pad + max(0, (w - totalW) / 2)
+        let originY = pad + max(0, (h - colH) / 2)
+        let baseY = originY + colH
+
+        // Two batched paths (one fill each) keep 1000+ segments cheap.
+        var litPath = Path()
+        var tailPath = Path()
+        let radius = max(1, segH * 0.15)
 
         for i in 0..<n {
-            let v = spec.displayBands[i]
-            let pv = spec.peaks[i]
-            let x = pad + CGFloat(i) * (bw + gap)
+            let v = CGFloat(spec.displayBands[i])
+            let pv = CGFloat(spec.peaks[i])
+            let x = originX + CGFloat(i) * (bw + bandGap)
+            let lit = min(rows, Int((v * CGFloat(rows)).rounded()))
+            let peakRow = min(rows - 1, Int((pv * CGFloat(rows)).rounded()))
 
-            // --- main column (instant snap to raw FFT) ---
-            let colH = h * CGFloat(v)
-            if colH > 0.5 {
-                let colRect = CGRect(x: x, y: pad + h - colH, width: bw, height: colH)
-                var glow = ctx
-                glow.addFilter(.blur(radius: max(4, bw * 0.35)))
-                glow.fill(Path(colRect), with: .color(main.opacity(0.4)))
-                ctx.fill(Path(colRect), with: .color(main.opacity(0.95)))
-                // VFD segment dividers
-                let segs = 10
-                for s in 1..<segs {
-                    let sy = pad + h - colH + colH * CGFloat(s) / CGFloat(segs)
-                    var seg = Path()
-                    seg.move(to: CGPoint(x: x, y: sy))
-                    seg.addLine(to: CGPoint(x: x + bw, y: sy))
-                    ctx.stroke(seg, with: .color(settings.panelColor.opacity(0.6)), lineWidth: 1)
-                }
+            for r in 0..<lit {
+                let y = baseY - CGFloat(r + 1) * segH - CGFloat(max(0, r)) * rGap
+                litPath.addRoundedRect(in: CGRect(x: x, y: y, width: bw, height: segH),
+                                        cornerSize: CGSize(width: radius, height: radius))
             }
-
-            // --- peak block: hangs, then falls until it collides with the column ---
-            let colTop = pad + h - colH
-            let blockTop = min(pad + h * (1 - CGFloat(pv)) - peakH, colTop - peakGap)
-            let blockRect = CGRect(x: x, y: max(pad, blockTop), width: bw, height: peakH)
-            var pg = ctx
-            pg.addFilter(.blur(radius: max(3, bw * 0.3)))
-            pg.fill(Path(blockRect), with: .color(peak.opacity(0.5)))
-            ctx.fill(Path(blockRect), with: .color(peak.opacity(0.95)))
+            if peakRow > lit {
+                let y = baseY - CGFloat(peakRow + 1) * segH - CGFloat(max(0, peakRow)) * rGap
+                tailPath.addRoundedRect(in: CGRect(x: x, y: y, width: bw, height: segH),
+                                         cornerSize: CGSize(width: radius, height: radius))
+            }
         }
+
+        if !litPath.isEmpty { ctx.fill(litPath, with: .color(main)) }
+        if !tailPath.isEmpty { ctx.fill(tailPath, with: .color(peak)) }
     }
 }

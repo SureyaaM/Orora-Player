@@ -1,20 +1,21 @@
-// Settings.swift — visualizer theme + physics, persisted
+// Settings.swift — theme (accent) + independent visualizer colors + physics, persisted
 import SwiftUI
 import Foundation
 
-struct VisualTheme: Codable, Hashable {
-    var mainColHex: String
-    var peakColHex: String
-}
-
+/// Three INDEPENDENT color controls (Spotify-style separation):
+///   • theme  → accent color: icons, buttons, active states
+///   • main   → visualizer bar color
+///   • peak   → visualizer peak-cap color
+/// The window background is ALWAYS deep black (OLED off) — no control, no tint.
 final class VisualizerSettings: ObservableObject {
     @AppStorage("theme") var theme: String = "aurora"
-    @AppStorage("customMainHex") var customMainHex: String = "#00E5FF"
-    @AppStorage("customPeakHex") var customPeakHex: String = "#0B3B8C"
+    @AppStorage("accentHex") var accentHex: String = "#00E5FF"   // used when theme == "custom"
+    @AppStorage("mainHex") var mainHex: String = "#00E5FF"       // visualization bars
+    @AppStorage("peakHex") var peakHex: String = "#0B3B8C"       // visualization peak caps
     @AppStorage("hangMs") var hangMs: Double = 150        // 0…500 ms
     @AppStorage("accel") var accel: Double = 0.8          // points/frame², default 0.8
     @AppStorage("shuffle") var shuffle: Bool = false
-    @AppStorage("blend") var blend: Bool = true
+    @AppStorage("blend") var blend: Bool = false        // crossfade auto-advance (off by default)
     @AppStorage("blendSecs") var blendSecs: Double = 1.2
     @AppStorage("repeatRaw") var repeatRaw: Int = 0
     var repeatMode: RepeatMode {
@@ -22,34 +23,46 @@ final class VisualizerSettings: ObservableObject {
         set { repeatRaw = newValue.rawValue }
     }
 
-    static let presets: [(id: String, name: String, main: String, peak: String, bg: String)] = [
-        ("aurora",  "Aurora VFD (cyan / dark blue)", "#00E5FF", "#0B3B8C", "#070D14"),
-        ("amber",   "Amber Terminal",               "#FFB300", "#5C3A00", "#120E07"),
-        ("green",   "Green Phosphor",               "#3CFF6E", "#0A5C2A", "#07120C"),
-        ("plasma",  "Plasma Purple",                "#C77DFF", "#3D1B8F", "#0D0814"),
-        ("ruby",    "Ruby",                         "#FF5470", "#6E0F26", "#120810"),
-        ("custom",  "Custom",                       "",         "",        "#0A0E14")
+    /// Accent presets — recolor icons/buttons ONLY. `main`/`peak` are never
+    /// touched by a preset (they have their own color pickers).
+    static let presets: [(id: String, name: String, accent: String)] = [
+        ("aurora", "Aurora (cyan)",   "#00E5FF"),
+        ("amber",  "Amber",           "#FFB300"),
+        ("green",  "Green",           "#3CFF6E"),
+        ("plasma", "Plasma (violet)", "#C77DFF"),
+        ("ruby",   "Ruby",            "#FF5470"),
+        ("custom", "Custom…",         "")
     ]
 
-    var mainColor: Color {
-        let hex = theme == "custom" ? customMainHex : Self.presets.first(where: { $0.id == theme })?.main ?? "#00E5FF"
-        return Color(hex: hex)
+    init() {
+        // One-time migration from the old coupled "custom" hex keys.
+        let d = UserDefaults.standard
+        if d.object(forKey: "mainHex") is String == false,
+           let old = d.string(forKey: "customMainHex") { d.set(old, forKey: "mainHex") }
+        if d.object(forKey: "peakHex") is String == false,
+           let old = d.string(forKey: "customPeakHex") { d.set(old, forKey: "peakHex") }
     }
-    var peakColor: Color {
-        let hex = theme == "custom" ? customPeakHex : Self.presets.first(where: { $0.id == theme })?.peak ?? "#0B3B8C"
-        return Color(hex: hex)
-    }
-    var accent: Color { mainColor }
 
-    // Whole-app colors derived from the active theme, so a theme change
-    // re-tints the window background, panels and borders — not just the bars.
-    var bgBase: Color {
-        Color(hex: Self.presets.first { $0.id == theme }?.bg ?? "#0A0E14")
+    // MARK: Resolved colors
+
+    var accent: Color {
+        let hex = theme == "custom"
+            ? accentHex
+            : Self.presets.first(where: { $0.id == theme })?.accent ?? "#00E5FF"
+        return Color(hex: hex)
     }
-    var bgTop: Color { mainColor.blend(with: bgBase, amount: 0.16) }
-    var bgBottom: Color { bgBase }
-    var panelColor: Color { mainColor.blend(with: bgBase, amount: 0.07) }
-    var panelBorder: Color { mainColor.blend(with: bgBase, amount: 0.24) }
+    var mainColor: Color { Color(hex: mainHex) }
+    var peakColor: Color { Color(hex: peakHex) }
+
+    // MARK: Fixed neutral surfaces (never theme-tinted)
+
+    /// Window background: pure black — OLED pixels off.
+    var bgBase: Color { .black }
+    var bgTop: Color { .black }
+    var bgBottom: Color { .black }
+    /// Raised cards (visualizer panel, transport card): barely-above-black.
+    var panelColor: Color { Color(hex: "#101216") }
+    var panelBorder: Color { Color(hex: "#23262C") }
 }
 
 extension Color {
@@ -64,20 +77,13 @@ extension Color {
         let b = Double(v & 0x0000FF) / 255
         self.init(red: r, green: g, blue: b)
     }
+    /// sRGB hex string of this color (clamped to 0…1 so wide-gamut colors
+    /// coming back from a ColorPicker round-trip safely).
     var hexString: String {
-        guard let ns = self.cgColor else { return "#000000" }
-        let comps = ns.components ?? [0, 0, 0, 1]
-        func c2(_ x: Double) -> String { String(format: "%02X", Int((x * 255).rounded())) }
-        return "#\(c2(comps[0]))\(c2(comps[1]))\(c2(comps.count > 2 ? comps[2] : 0))"
-    }
-    /// Mix toward `other`: amount = share of `self` (1 = self, 0 = other).
-    func blend(with other: Color, amount: Double) -> Color {
-        let a = NSColor(self).usingColorSpace(.sRGB) ?? .black
-        let b = NSColor(other).usingColorSpace(.sRGB) ?? .black
-        return Color(
-            red:   Double(a.redComponent   * amount + b.redComponent   * (1 - amount)),
-            green: Double(a.greenComponent * amount + b.greenComponent * (1 - amount)),
-            blue:  Double(a.blueComponent  * amount + b.blueComponent  * (1 - amount))
-        )
+        let ns = NSColor(self).usingColorSpace(.sRGB) ?? .black
+        func c2(_ x: CGFloat) -> String {
+            String(format: "%02X", Int((min(1, max(0, x)) * 255).rounded()))
+        }
+        return "#\(c2(ns.redComponent))\(c2(ns.greenComponent))\(c2(ns.blueComponent))"
     }
 }

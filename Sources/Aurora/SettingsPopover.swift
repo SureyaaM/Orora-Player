@@ -1,84 +1,93 @@
-// SettingsPopover.swift — theme, hang time, acceleration
+// SettingsPopover.swift — theme (accent) + independent main/peak colors + physics + folders
 import SwiftUI
 import Combine
 
-/// Local field state (backed by @StateObject; @State is a macro in this SDK).
-final class PopoverLocal: ObservableObject {
-    @Published var mainHexField = ""
-    @Published var peakHexField = ""
-}
-
 struct SettingsPopover: View {
     @EnvironmentObject var app: AppModel
-    @StateObject private var local = PopoverLocal()
 
     var body: some View {
         let s = app.settings
         VStack(alignment: .leading, spacing: 16) {
-            Text("VISUALIZER")
-                .font(.caption2).fontWeight(.bold).kerning(2)
-                .foregroundStyle(Color(hex: "#5A6478"))
+            // MARK: Theme — icons & buttons only (background stays OLED black)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("THEME")
+                    .font(.caption2).fontWeight(.bold).kerning(2)
+                    .foregroundStyle(Color(hex: "#5A6478"))
 
-            // Theme picker — three-dot dropdown (one row per palette)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Color Theme").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
-                Menu {
-                    ForEach(VisualizerSettings.presets, id: \.id) { p in
-                        Button {
-                            s.theme = p.id
-                        } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(p.id == "custom" ? Color(hex: s.customMainHex) : Color(hex: p.main))
-                                    .frame(width: 10, height: 10)
-                                Text(p.name)
-                                Spacer()
-                                if s.theme == p.id {
-                                    Image(systemName: "checkmark").font(.caption)
+                HStack(spacing: 10) {
+                    Menu {
+                        ForEach(VisualizerSettings.presets, id: \.id) { p in
+                            Button {
+                                s.theme = p.id
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(p.id == "custom"
+                                              ? Color(hex: s.accentHex)
+                                              : Color(hex: p.accent))
+                                        .frame(width: 10, height: 10)
+                                    Text(p.name)
+                                    Spacer()
+                                    if s.theme == p.id {
+                                        Image(systemName: "checkmark").font(.caption)
+                                    }
                                 }
                             }
                         }
+                    } label: {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(s.accent)
+                            .help("Choose a theme (icons & buttons)")
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(s.mainColor)
-                        .help("Choose a color theme")
-                }
-                .buttonStyle(.plain)
-            }
+                    .buttonStyle(.plain)
 
-            // Custom hex inputs
-            if s.theme == "custom" {
-                HStack(spacing: 12) {
-                    hexField("Main Column", value: $local.mainHexField,
-                              hexBinding: Binding(get: { s.customMainHex }, set: { s.customMainHex = $0 }),
-                              color: Color(hex: local.mainHexField.isEmpty ? s.customMainHex : local.mainHexField))
-                    hexField("Peak Block", value: $local.peakHexField,
-                              hexBinding: Binding(get: { s.customPeakHex }, set: { s.customPeakHex = $0 }),
-                              color: Color(hex: local.peakHexField.isEmpty ? s.customPeakHex : local.peakHexField))
-                }
-                .onAppear {
-                    local.mainHexField = s.customMainHex
-                    local.peakHexField = s.customPeakHex
-                }
-                .onChange(of: local.mainHexField) { v in
-                    s.customMainHex = v
-                }
-                .onChange(of: local.peakHexField) { v in
-                    s.customPeakHex = v
-                }
-            } else {
-                HStack(spacing: 10) {
-                    swatch(Color(hex: s.mainColor.hexString), label: "Main")
-                    swatch(s.peakColor, label: "Peak")
+                    Text("Icons & buttons")
+                        .font(.caption).foregroundStyle(Color(hex: "#8A94A8"))
                     Spacer()
+                    ColorPicker("Accent", selection: Binding(
+                        get: { s.accent },
+                        set: { c in
+                            s.accentHex = c.hexString
+                            s.theme = "custom"
+                        }
+                    ))
+                    .labelsHidden()
                 }
             }
 
             Divider()
 
-            // Hang time
+            // MARK: Visualizer colors — independent of the theme
+            VStack(alignment: .leading, spacing: 8) {
+                Text("VISUALIZER COLORS")
+                    .font(.caption2).fontWeight(.bold).kerning(2)
+                    .foregroundStyle(Color(hex: "#5A6478"))
+
+                HStack(spacing: 10) {
+                    ColorPicker("Bars", selection: Binding(
+                        get: { Color(hex: s.mainHex) },
+                        set: { s.mainHex = $0.hexString }
+                    ))
+                    .font(.caption)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(hex: s.mainHex)).frame(width: 34, height: 14)
+
+                    ColorPicker("Peak caps", selection: Binding(
+                        get: { Color(hex: s.peakHex) },
+                        set: { s.peakHex = $0.hexString }
+                    ))
+                    .font(.caption)
+                    Spacer()
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(hex: s.peakHex)).frame(width: 34, height: 14)
+                }
+            }
+
+            Divider()
+
+            // MARK: Physics
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Peak Hang Time").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
@@ -87,10 +96,9 @@ struct SettingsPopover: View {
                         .font(.caption).monospacedDigit().foregroundStyle(Color(hex: "#8A94A8"))
                 }
                 Slider(value: Binding(get: { s.hangMs }, set: { s.hangMs = $0 }), in: 0...500, step: 10)
-                    .tint(s.mainColor)
+                    .tint(s.accent)
             }
 
-            // Acceleration
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Fall Acceleration").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
@@ -99,10 +107,9 @@ struct SettingsPopover: View {
                         .font(.caption).monospacedDigit().foregroundStyle(Color(hex: "#8A94A8"))
                 }
                 Slider(value: Binding(get: { s.accel }, set: { s.accel = $0 }), in: 0.1...5, step: 0.1)
-                    .tint(s.mainColor)
+                    .tint(s.accent)
             }
 
-            // Blend (crossfade) length
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("Blend Length").font(.callout).foregroundStyle(Color(hex: "#C7D0E0"))
@@ -111,12 +118,12 @@ struct SettingsPopover: View {
                         .font(.caption).monospacedDigit().foregroundStyle(Color(hex: "#8A94A8"))
                 }
                 Slider(value: Binding(get: { s.blendSecs }, set: { s.blendSecs = $0 }), in: 0...5, step: 0.1)
-                    .tint(s.mainColor)
+                    .tint(s.accent)
             }
 
             Divider()
 
-            // Music folders (scan roots — ~/Music is always included)
+            // MARK: Music folders (scan roots — ~/Music is always included)
             VStack(alignment: .leading, spacing: 6) {
                 Text("MUSIC FOLDERS")
                     .font(.caption2).fontWeight(.bold).kerning(2)
@@ -159,58 +166,29 @@ struct SettingsPopover: View {
                     Label("Add folder…", systemImage: "plus").font(.caption)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(s.mainColor)
+                .foregroundStyle(s.accent)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Divider()
 
-            // Defaults reset
+            // MARK: Reset
             Button {
                 s.theme = "aurora"
+                s.accentHex = "#00E5FF"
+                s.mainHex = "#00E5FF"
+                s.peakHex = "#0B3B8C"
                 s.hangMs = 150
                 s.accel = 0.8
                 s.blendSecs = 1.2
-                s.customMainHex = "#00E5FF"
-                s.customPeakHex = "#0B3B8C"
-                local.mainHexField = ""
-                local.peakHexField = ""
             } label: {
-                Label("Reset to defaults (cyan / dark blue, 150 ms, 0.8 · 1.2 s blend)", systemImage: "arrow.uturn.backward")
+                Label("Reset all to defaults", systemImage: "arrow.uturn.backward")
                     .font(.caption)
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color(hex: "#8A94A8"))
 
             Spacer(minLength: 0)
-        }
-    }
-
-    private func hexField(_ label: String, value: Binding<String>, hexBinding: Binding<String>, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 10, height: 10)
-                Text(label).font(.caption).foregroundStyle(Color(hex: "#8A94A8"))
-            }
-            TextField("#RRGGBB", text: value)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12, design: .monospaced))
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: "#0D1220")))
-                .onChange(of: value.wrappedValue) { v in
-                    let t = v.replacingOccurrences(of: " ", with: "")
-                    var s = t
-                    if !s.hasPrefix("#") { s = "#" + s }
-                    hexBinding.wrappedValue = s
-                }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private func swatch(_ color: Color, label: String) -> some View {
-        HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 4).fill(color).frame(width: 26, height: 16)
-            Text(label).font(.caption2).foregroundStyle(Color(hex: "#8A94A8"))
         }
     }
 }

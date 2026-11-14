@@ -14,6 +14,12 @@ final class AppModel: ObservableObject {
 
     /// The currently selected sidebar source.
     @Published var selectedSource: SourceKind = .library
+
+    /// True only when the user intentionally focused the search field.
+    /// AppKit auto-parks the window's first responder on the search text
+    /// field at launch (without user intent) — we must not treat that as
+    /// "the user is typing" when the space bar lands.
+    @Published var searchFieldFocused = false
     /// Currently playing song (nil = idle).
     @Published var currentSong: Song?
     /// Songs the user is queued through right now (library scan or a playlist).
@@ -32,7 +38,31 @@ final class AppModel: ObservableObject {
         case playlist(String)   // playlist id (uuid string)
     }
 
+    /// App-wide space bar = play/pause (Spotify behavior). A local key
+    /// monitor makes this work no matter which control holds keyboard focus —
+    /// a button clicked with the mouse eats the space key and re-triggers
+    /// itself instead. Text fields are exempt so search input is unaffected.
+    private func installSpaceKeyMonitor() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 49 else { return event }   // 49 = space
+            let fr = NSApp.keyWindow?.firstResponder
+            let intent = self?.searchFieldFocused ?? false
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                SpectrumAnalyzer.debugLog("AURORA space-key: keyWindow=\(NSApp.keyWindow != nil) firstResponder=\(fr.map { String(describing: type(of: $0)) } ?? "nil") intent=\(intent)")
+            }
+            // Exempt only when the user INTENTIONALLY focused the search
+            // field; a leftover field editor (auto-assigned at launch) must
+            // not eat the space bar.
+            if let fr = fr, (fr is NSText || fr is NSTextField), intent {
+                return event   // actively typing — let the space type
+            }
+            self?.togglePlayPause()
+            return nil         // consumed
+        }
+    }
+
     init() {
+        installSpaceKeyMonitor()
         // The spectrum must tap the engine's main-mixer; attach it once both exist.
         engine.attachSpectrum(spectrum)
 
@@ -70,6 +100,10 @@ final class AppModel: ObservableObject {
         let devImport = ProcessInfo.processInfo.environment["AURORA_IMPORT"]
         library.rescanAsync { [weak self] isEmpty in
             guard let self else { return }
+            // A scan that finished mid-playback replaced the library array.
+            // Stable ids keep the same UUIDs, so re-derive the queue and its
+            // index from the current song — the highlight/position must not jump.
+            self.resyncQueue()
             guard isEmpty, self.library.songs.isEmpty, devImport == nil else { return }
             if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
                 SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
@@ -88,7 +122,7 @@ final class AppModel: ObservableObject {
         // without the file panel; no effect when unset).
         if let raw = devImport, !raw.isEmpty {
             let paths = raw.split(separator: "\n").map(String.init)
-            let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+            let urls = paths.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }.filter { FileManager.default.fileExists(atPath: $0.path) }
             if !urls.isEmpty, let firstURL = urls.first {
                 importURLs(urls)
                 if let song = library.songs.first(where: { $0.url.path == firstURL.path }) {
@@ -135,17 +169,18 @@ final class AppModel: ObservableObject {
     }
 
     func importURLs(_ urls: [URL]) {
-        for url in urls {
+        for url0 in urls {
+            let url = url0.resolvingSymlinksInPath()   // canonical dedupe paths
             let tags = LibraryModel.probeTags(url)
             let dur = LibraryModel.probeDuration(url)
-            var s = Song(id: UUID(), url: url, title: tags.0, artist: tags.1, album: tags.2, duration: dur)
+            var s = Song(id: library.stableID(for: url), url: url, title: tags.0, artist: tags.1, album: tags.2, duration: dur)
             s.isImported = true
             library.addSong(s)
         }
         let paths = Set(urls.map { $0.path })
         library.markImported(paths: paths)
         library.saveImported()
-        library.rescanAsync()
+        library.rescanAsync { [weak self] _ in self?.resyncQueue() }
         queue = library.songs
         objectWillChange.send()
     }
@@ -172,6 +207,31 @@ final class AppModel: ObservableObject {
             queueIndex = 0
         }
         rebuildShuffle()
+    }
+
+    /// Re-derive the queue after the library array has been replaced (a scan
+    /// finished). Song ids are stable per file, so the now-playing song keeps
+    /// its identity: adopt the fresh instance, keep its position. Nothing
+    /// playing → just follow the library. The current song vanished from the
+    /// source (file deleted) → keep the old queue; it still holds valid files
+    /// and the track continues undisturbed.
+    func resyncQueue() {
+        let songs = sourceSongs
+        if let current = currentSong {
+            if let i = songs.firstIndex(where: { $0.id == current.id }) {
+                currentSong = songs[i]
+                queue = songs
+                queueIndex = i
+            } else if !queue.isEmpty {
+                return
+            }
+        }
+        if queue.isEmpty || currentSong == nil {
+            queue = songs
+            queueIndex = 0
+        }
+        rebuildShuffle()
+        objectWillChange.send()
     }
 
     // MARK: Navigation
@@ -225,6 +285,7 @@ final class AppModel: ObservableObject {
                 SpectrumAnalyzer.debugLog("AURORA advance: queue exhausted, stopping")
             }
             currentSong = nil
+            engine.clearPlayback()   // stops nodes, clears time/duration/isPlaying
             engine.setVolume(1)
         }
     }
@@ -255,15 +316,31 @@ final class AppModel: ObservableObject {
     }
 
     func play(song: Song, fade: Double? = nil) {
+        // Unfocus the search field so the space bar toggles playback, not
+        // the search box (Spotify behavior).
+        searchFieldFocused = false
         library.recordPlayed(song)
         currentSong = song
         blendArmed = false
         if let i = queue.firstIndex(where: { $0.id == song.id }) { queueIndex = i }
-        let f = fade ?? (settings.blend ? min(settings.blendSecs, 0.5) : 0)
+        let f = fade ?? 0
+        // Explicit user picks (fade == nil) hard-cut to the new track — the
+        // Spotify behavior. Crossfades happen only on auto-advance, which
+        // passes an explicit fade. A crossfade on every click left the old
+        // song ringing out under the new one (reads as "playing another song").
         if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
             SpectrumAnalyzer.debugLog(String(format: "AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex))
         }
         engine.play(url: song.url, fade: f)
+    }
+
+    func playAll() {
+        let songs = sourceSongs   // the current list, respecting any search filter
+        guard !songs.isEmpty else { return }
+        queue = songs
+        queueIndex = 0
+        rebuildShuffle()
+        if let first = songs.first { play(song: first) }
     }
 
     func playNext() {
