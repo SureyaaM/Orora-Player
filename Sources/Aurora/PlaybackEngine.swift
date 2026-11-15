@@ -215,19 +215,15 @@ final class PlaybackEngine: ObservableObject {
         }
     }
 
-    /// The channel that is AUDIBLE right now (highest mixer volume) — the
-    /// one to read the position from / seek. During a crossfade the louder
-    /// side dominates, so this never shows the faded-out song's time.
-    private var audibleChannel: Channel? {
-        let a = channelA.mixer.volume, b = channelB.mixer.volume
-        guard a > 0 || b > 0 else { return nil }
-        return a >= b ? channelA : channelB
-    }
-
-    /// Recompute the position readout from the audible channel (AppModel's
-    /// timer calls this).
+    /// Recompute the position readout. Reads the ACTIVE channel — the
+    /// current song — not whichever side of a crossfade happens to be louder:
+    /// during the first half of a blend the OLD song is still louder, and
+    /// showing its time (under the new song's title) or deriving the blend
+    /// handoff from it both read as broken transport behavior. The active
+    /// channel's wall clock starts at 0:00 on every play, so the readout
+    /// always tracks the song the user is looking at.
     func refreshTime() {
-        if isPlaying, let a = audibleChannel { currentTime = a.time }
+        if isPlaying, let a = active, a.file != nil { currentTime = a.time }
         objectWillChange.send()
     }
 
@@ -338,10 +334,14 @@ final class PlaybackEngine: ObservableObject {
         objectWillChange.send()
     }
 
-    /// Seek the active channel. Works while playing AND while paused (Spotify
-    /// allows both) — so no isPlaying gate.
+    /// Seek the active channel (the current song). Targets `active` rather
+    /// than whichever channel is louder: mid-crossfade the old song can still
+    /// be the louder side, and seeking IT re-ignites the faded-out track
+    /// (killing its fade-out ramp, rescheduling it at the seek point) while
+    /// the song the user actually sees stays put — the scrubber snaps back
+    /// and reads as "seek doesn't work after auto-advance".
     func seek(to seconds: Double) {
-        guard let a = audibleChannel ?? active, a.file != nil else { return }
+        guard let a = active, a.file != nil else { return }
         let target = max(0, min(max(0, duration), seconds))
         a.seek(to: target, playing: isPlaying)
         SpectrumAnalyzer.debugLog(String(format: "AURORA seek t=%.1f (dur=%.1f)", target, duration))

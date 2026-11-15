@@ -89,6 +89,15 @@ final class AppModel: ObservableObject {
                 diagTick += 1
                 if diagTick % 10 == 0 {
                     SpectrumAnalyzer.debugLog("AURORA diag: " + self.engine.diagString())
+                    // One line per second: the transport's truth. Tests use
+                    // this to verify the clock (frozen while paused, advanced
+                    // while playing) and tests use it to catch phantom
+                    // advances (a play line appearing where none was expected).
+                    SpectrumAnalyzer.debugLog(String(
+                        format: "AURORA clock t=%.2f dur=%.2f playing=%d song=%@",
+                        self.engine.currentTime, self.engine.duration,
+                        self.engine.isPlaying ? 1 : 0,
+                        self.currentSong?.title ?? "-"))
                 }
             }
         }
@@ -133,14 +142,17 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // Keep the active queue in step with the library: when a scan (or import)
-        // changes the song list, rebuild the queue for the selected source so track
-        // advance never stops early on a stale pre-scan queue.
+        // Keep the active queue in step with the library. NOTE: this is the
+        // CONSERVATIVE path (resyncQueue), not select(source:): a scan
+        // finishing while the user has a queue must not rebuild it out from
+        // under them unless the song SET actually changed — that rebuild was
+        // moving the highlight/queue index (and thus the advance order) when
+        // a scan's ordering differed, which read as "I picked song 5, it
+        // plays 7". Explicit source switches still call select(source:).
         library.$songs
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.select(source: self.selectedSource)
+                self?.resyncQueue()
             }
             .store(in: &cancellables)
     }
@@ -210,20 +222,27 @@ final class AppModel: ObservableObject {
     }
 
     /// Re-derive the queue after the library array has been replaced (a scan
-    /// finished). Song ids are stable per file, so the now-playing song keeps
-    /// its identity: adopt the fresh instance, keep its position. Nothing
-    /// playing → just follow the library. The current song vanished from the
-    /// source (file deleted) → keep the old queue; it still holds valid files
-    /// and the track continues undisturbed.
+    /// finished). CONSERVATIVE: song ids are stable per file, so
+    ///   • current song still present + same song SET → adopt the fresh
+    ///     instance, but keep the existing queue and index untouched (a scan
+    ///     must never shuffle the queue out from under a click/advance),
+    ///   • song SET changed (files added/removed) → rebuild, re-index to the
+    ///     current song,
+    ///   • current song vanished (file deleted) → keep the old queue; the
+    ///     track keeps playing undisturbed.
     func resyncQueue() {
         let songs = sourceSongs
         if let current = currentSong {
             if let i = songs.firstIndex(where: { $0.id == current.id }) {
                 currentSong = songs[i]
-                queue = songs
-                queueIndex = i
+                let sameSet = queue.count == songs.count &&
+                    Set(queue.map { $0.id }) == Set(songs.map { $0.id })
+                if !sameSet {
+                    queue = songs
+                    queueIndex = i
+                }
             } else if !queue.isEmpty {
-                return
+                // Vanished from the source — leave the queue alone.
             }
         }
         if queue.isEmpty || currentSong == nil {

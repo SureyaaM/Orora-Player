@@ -54,6 +54,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                 }
+                .background(GeoReporter("btn-settings"))
                 .help("Visualizer settings")
                 .popover(isPresented: $ui.showSettings, arrowEdge: .bottom) {
                     SettingsPopover()

@@ -54,6 +54,19 @@ final class SpectrumAnalyzer {
     /// ever mutated inside `step()` on the main thread.
     var peak: Float { displayBands.max() ?? 0 }
 
+    /// Highest peak-block level (0…1) — main-thread only (`peaks` is mutated
+    /// in `step()`). Used by the visualizer's idle detection.
+    var maxPeak: Double { peaks.max() ?? 0 }
+
+    /// Latest RAW band level (0…1), read under the lock — the analysis queue
+    /// updates it even while the UI timeline is paused, so the wake check sees
+    /// audio that started before the next draw.
+    var liveLevel: Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return bands.max() ?? 0
+    }
+
     private let lock = NSLock()
     private let analysisQueue = DispatchQueue(label: "aurora.spectrum.analysis", qos: .userInitiated)
 
@@ -354,14 +367,20 @@ final class SpectrumAnalyzer {
 
     // MARK: Gravity-peak physics — called from the UI once per frame
 
+    /// Advance the physics by `dt` seconds (frame-rate independent: the UI
+    /// drives this from the display refresh, 60 Hz or 120 Hz ProMotion).
+    /// `accel` is in points per 60Hz-frame² (the user's setting); it is scaled
+    /// to the actual dt so the fall speed is identical at any refresh rate.
     /// hangMs: how long a peak holds in the air before falling.
-    /// accel:  points per frame², added to the fall velocity each frame.
-    func step(height: CGFloat, hangMs: Double, accel: Double) {
+    func step(height: CGFloat, hangMs: Double, accel: Double, dt: Double) {
         lock.lock()
         displayBands = bands
         lock.unlock()
         let now = CACurrentMediaTime()
         guard height > 1 else { return }
+        // Express the step in "60 Hz frames" (clamped so a stalled app that
+        // resumes with a huge dt doesn't fling the peaks).
+        let dtN = min(dt, 1.0 / 15.0) * 60.0
         let accelPts = accel / Double(height)
         for i in 0..<Self.bands {
             let r = Double(displayBands[i])
@@ -371,8 +390,8 @@ final class SpectrumAnalyzer {
                 hangUntil[i] = now + hangMs / 1000   // start the hang
             } else if peaks[i] - r > 0.004 {
                 if now >= hangUntil[i] {             // hang expired: accelerate down
-                    peakVy[i] += accelPts
-                    peaks[i] -= peakVy[i]
+                    peakVy[i] += accelPts * dtN
+                    peaks[i] -= peakVy[i] * dtN
                     if peaks[i] <= r {               // collision: rest on column
                         peaks[i] = r
                         peakVy[i] = 0

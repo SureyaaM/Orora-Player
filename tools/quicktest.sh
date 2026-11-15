@@ -1,26 +1,27 @@
 #!/bin/bash
-# quicktest.sh (v2) — one-call UI verification, GEOMETRY-DRIVEN (no pixel
+# quicktest.sh (v3) — one-call UI verification, GEOMETRY-DRIVEN (no pixel
 # guessing). The app reports its own control frames to the debug file
-# ("AURORA geom <name> x= y= w= h=", window-content coordinates) and the
-# window origin comes from CGWindowList, so every click targets a reported
-# center — correct at ANY window size.
+# ("AURORA geom <name> x= y= w= h=") and the window origin comes from
+# CGWindowList, so every click targets a reported center — correct at ANY
+# window size.
 #
-# Steps (short audio, ~8-10 s at the user's (low) volume, unattended-safe):
-#   1. single-click first song row   -> new "AURORA play" line + audible peak
-#   2. capture window                -> $SHOT (LED segments + transport)
-#   3. click scrubber                -> "AURORA seek" line
-#   4. click next track              -> plays the SECOND imported tone
-#   5. click scrubber again          -> seek works on the SECOND song too
-#   6. space                         -> pause + silence
-# Also checks the mid-playback library rescan re-syncs the queue (stable ids).
+# Covers the third wave of user-reported issues:
+#   1. settings button visible on launch (toolbar not hidden) — geom check
+#   2. seek works AFTER AUTO-ADVANCE (mid-blend), not just manual picks
+#   3. clicking row N plays song N (no phantom +2 advance)
+#   4. re-clicking the current song near its end doesn't double-advance
+#   5. space pauses; the transport clock is FROZEN while paused
+#   + the standing checks: single-click play, real audio, silence at the end,
+#     rescan queue re-sync.
+#
+# Short audio (~20 s of quiet test tones at the user's low volume),
+# unattended-safe (ends paused + quits).
 #
 #   ./tools/quicktest.sh [debug-log path]   (default /tmp/aurora_test.log)
 set -u
 cd "$(dirname "$0")/.."
 
 LOG="${1:-/tmp/aurora_test.log}"
-TONE1=/tmp/aurora_tone1.mp3
-TONE2=/tmp/aurora_tone2.mp3
 SHOT=/tmp/aurora_led.png
 CLICK="${TOOLSDIR:-$(dirname "$0")}/.aurora_click"
 WINID="${TOOLSDIR:-$(dirname "$0")}/.aurora_winid"
@@ -41,35 +42,57 @@ pkill -x Aurora 2>/dev/null
 sleep 1.5
 defaults delete com.aurora.player importedSongs.v1 2>/dev/null
 defaults delete com.aurora.player recentPlayedURLs 2>/dev/null
+defaults delete com.aurora.player songIDs.v1 2>/dev/null
 
-# Two short sine tones with known content.
-[ -f "$TONE1" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=4" -ar 44100 -ac 1 -q:a 6 "$TONE1"
-[ -f "$TONE2" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=330:duration=3" -ar 44100 -ac 1 -q:a 6 "$TONE2"
+# Five short sine tones with known content and durations. Deliberately NO
+# AURORA_IMPORT: the dev hook auto-plays the first import 0.5 s after launch,
+# which would race the test's own click sequence. The pinned music root scan
+# builds the 5-song library instead.
+T1=/tmp/aurora_tone1.mp3  # 4 s 440 Hz
+T2=/tmp/aurora_tone2.mp3  # 3 s 330 Hz
+T3=/tmp/aurora_tone3.mp3  # 4 s 550 Hz
+T4=/tmp/aurora_tone4.mp3  # 4 s 660 Hz
+T5=/tmp/aurora_tone5.mp3  # 3 s 770 Hz
+[ -f "$T1" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=4" -ar 44100 -ac 1 -q:a 6 "$T1"
+[ -f "$T2" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=330:duration=3" -ar 44100 -ac 1 -q:a 6 "$T2"
+[ -f "$T3" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=550:duration=4" -ar 44100 -ac 1 -q:a 6 "$T3"
+[ -f "$T4" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=660:duration=4" -ar 44100 -ac 1 -q:a 6 "$T4"
+[ -f "$T5" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=770:duration=3" -ar 44100 -ac 1 -q:a 6 "$T5"
 
 : > "$LOG"
-# Pin the music root to a folder containing ONLY the two tones so the
-# always-on rescan finds exactly 2 songs (the real 300+ song library would
+# Pin the music root to a folder containing ONLY the five tones so the
+# always-on rescan finds exactly 5 songs (the real 300+ song library would
 # otherwise race the test steps and play real music for minutes).
 ROOT=$(mktemp -d "${TMPDIR:-/tmp}/aurora_testroot.XXXXXX")
-cp "$TONE1" "$ROOT/tone1.mp3"
-cp "$TONE2" "$ROOT/tone2.mp3"
-trap 'kill $CAFFE 2>/dev/null; rm -rf "$ROOT"' EXIT
-# Import the ROOT copies (same paths the scan finds) so import ∪ scan
-# dedupes to exactly 2 songs — no duplicate same-content rows.
-export AURORA_IMPORT="$(printf '%s\n%s' "$ROOT/tone1.mp3" "$ROOT/tone2.mp3")"
+cp "$T1" "$ROOT/tone1.mp3"
+cp "$T2" "$ROOT/tone2.mp3"
+cp "$T3" "$ROOT/tone3.mp3"
+cp "$T4" "$ROOT/tone4.mp3"
+cp "$T5" "$ROOT/tone5.mp3"
+# Force blend ON (2.0 s — wider window than the default so the mid-blend
+# seek below can land deterministically; the user runs blend anyway).
+# Restore the original value+type on exit.
+BLEND_WAS=$(defaults read com.aurora.player blend 2>/dev/null || echo "false")
+defaults write com.aurora.player blend -float 2.0 2>/dev/null
+case "$BLEND_WAS" in
+  true|1) BLEND_RESTORE="-bool true" ;;
+  false|0) BLEND_RESTORE="-bool false" ;;
+  *) BLEND_RESTORE="-float $BLEND_WAS" ;;
+esac
+trap 'kill $CAFFE 2>/dev/null; rm -rf "$ROOT"; defaults write com.aurora.player blend $BLEND_RESTORE 2>/dev/null' EXIT
 export AURORA_DEBUG=1
 export AURORA_DEBUG_FILE="$LOG"
 export AURORA_MUSIC_ROOT="$ROOT"
 ./aurora-dev.sh >/dev/null
 
 # Keep the display awake for the whole test (clicks need a live display).
-caffeinate -u -t 150 >/dev/null 2>&1 &
+caffeinate -u -t 240 >/dev/null 2>&1 &
 CAFFE=$!
 # (the EXIT trap set above handles both the caffeinate and the temp root)
 
 # --- wait for the window + geometry reports ---------------------------------
 WIN=""
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+for i in $(seq 1 25); do
   sleep 1
   WINFO=$("$WINID" 2>/dev/null | awk '/layer=0/{print; exit}')
   if [ -n "$WINFO" ] && grep -q "AURORA geom seek" "$LOG" 2>/dev/null && grep -q "AURORA geom row0" "$LOG" 2>/dev/null; then
@@ -130,7 +153,39 @@ count() {
   grep -c "$1" "$LOG" 2>/dev/null || true
 }
 
-echo "--- 1. single-click first song row ---"
+# lastclock -> "t dur playing song" of the most recent 1 Hz clock line.
+lastclock() {
+  grep "AURORA clock" "$LOG" 2>/dev/null | tail -1 | \
+    sed -n 's/.*t=\([0-9.]*\) dur=\([0-9.]*\) playing=\([0-9]\) song=\(.*\)/\1 \2 \3 \4/p'
+}
+
+lastplay() {
+  grep -o "AURORA play title=[^ ]*" "$LOG" 2>/dev/null | tail -1
+}
+
+# waituntil SECONDS "pattern" — sleeps up to SECONDS until pattern appears.
+waituntil() {
+  local deadline=$(( $(date +%s) + $1 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    grep -q "$2" "$LOG" 2>/dev/null && return 0
+    sleep 0.5
+  done
+  grep -q "$2" "$LOG" 2>/dev/null
+}
+
+echo "--- 1. settings button visible on launch (toolbar intact) ---"
+if grep -q "AURORA geom btn-settings" "$LOG" 2>/dev/null; then
+  ok "settings button present in the toolbar (geom reported)"
+else
+  waituntil 10 "AURORA geom btn-settings"
+  if grep -q "AURORA geom btn-settings" "$LOG" 2>/dev/null; then
+    ok "settings button present in the toolbar (geom reported late)"
+  else
+    bad "no settings-button geometry — toolbar likely hidden on launch"
+  fi
+fi
+
+echo "--- 2. single-click first song row (tone1) ---"
 P0=$(count "AURORA play title=")
 click row0
 sleep 1.5
@@ -138,8 +193,6 @@ P1=$(count "AURORA play title=")
 if [ "$P1" -gt "$P0" ]; then
   ok "single click on row 0 started playback (play lines $P0 -> $P1)"
 else
-  # Fallback: a titlebar-height delta between .global and the CGWindow origin
-  # would shift every y by ~28 pt — retry once, shifted.
   click row0 -28
   sleep 1.5
   P1=$(count "AURORA play title=")
@@ -157,10 +210,10 @@ else
   bad "no audible signal (tap peak: ${PEAK:-none})"
 fi
 
-echo "--- 2. capture (LED display + transport) ---"
+echo "--- 3. capture (LED display + transport + toolbar) ---"
 screencapture -x -l"$WID" "$SHOT" 2>/dev/null && echo "  captured $SHOT" || echo "  (capture failed — display may be asleep)"
 
-echo "--- 3. click scrubber center (seek) ---"
+echo "--- 4. seek tone1 mid-song (baseline) ---"
 S0=$(count "AURORA seek")
 click seek
 sleep 0.8
@@ -171,33 +224,75 @@ else
   bad "no seek after scrubber click"
 fi
 
-echo "--- 4. click next-track (skip forward) ---"
-sleep 1.5   # let the current tone settle so next is a clear new play
-P2=$(count "AURORA play title=")
-click btn-next
-sleep 2.5
-P3=$(count "AURORA play title=")
-if [ "$P3" -gt "$P2" ] && grep -q "tone2" "$LOG"; then
-  ok "next skipped to the second tone (play lines $P2 -> $P3)"
-else
-  bad "next produced no second-tone playback (play lines $P2 -> $P3)"
-fi
-
-echo "--- 5. seek on the SECOND song ---"
-S2=$(count "AURORA seek")
+echo "--- 5. auto-advance, then seek MID-BLEND (the reported bug) ---"
+# tone1 sits at ~2.0 s after the baseline seek; with blend=2.0 the handoff
+# fires at remaining <= 2.2, i.e. shortly. Wait for the handoff's play line
+# and fire the seek right after it — the ~0.9 s click latency lands the seek
+# INSIDE the 2.0 s crossfade, where the old song is still the louder channel.
+waituntil 5 "AURORA play title=tone2"
 click seek
-sleep 0.8
-S3=$(count "AURORA seek")
-if [ "$S3" -gt "$S2" ]; then
-  ok "seek works on the second song ($(grep -o 'AURORA seek t=[0-9.]*[^ ]*' "$LOG" | tail -1))"
+sleep 1.5
+# The FIRST tone2 clock line logged after this seek must sit near the seek
+# target (1.5 s of 3.0 s) — not where tone2 was before it (< ~1.4 s). The
+# old code targeted whichever channel was louder (the fading-out tone1) and
+# re-ignited it, leaving the current song's clock stuck: "seek doesn't work
+# after auto-advance". (If no tone2 clock line was logged before tone2
+# ended — the advance raced the tick — accept the logged seek target.)
+LAST_SEEK_LINE=$(grep -n "AURORA seek" "$LOG" | tail -1 | cut -d: -f1)
+FIRST_T=$(awk -v n="$LAST_SEEK_LINE" '
+  $0 ~ /AURORA clock/ && $0 ~ /song=tone2/ && NR > n {
+    for (i = 1; i <= NF; i++) if ($i ~ /^t=/) { print substr($i, 3); exit }
+  }' "$LOG")
+SEEK_T=$(grep "AURORA seek t=" "$LOG" | tail -1 | sed -n 's/.*t=\([0-9.]*\).*/\1/p')
+if [ -n "${FIRST_T:-}" ] && awk -v t="$FIRST_T" 'BEGIN{exit !(t >= 1.25)}'; then
+  ok "mid-blend seek moved the current song (first tone2 clock ${FIRST_T}s ~ target ${SEEK_T:-1.5}s)"
+elif [ -z "${FIRST_T:-}" ] && [ -n "${SEEK_T:-}" ] && awk -v t="$SEEK_T" 'BEGIN{exit !(t > 1.0 && t < 2.5)}'; then
+  ok "mid-blend seek accepted (t=${SEEK_T}s); advance raced the clock tick"
 else
-  bad "no seek on the second song"
+  bad "mid-blend seek left the current song where it was (first tone2 clock ${FIRST_T:-never}, seek ${SEEK_T:-?})"
 fi
-# Capture right after the seek: knob + time readout must sit at the seek
-# target, not snap back to 0:00 (issue: "seek doesn't show feedback").
-screencapture -x -l"$WID" /tmp/aurora_seek.png 2>/dev/null && echo "  captured /tmp/aurora_seek.png (post-seek)" || true
+sleep 1.0
 
-echo "--- 6. space = pause ---"
+echo "--- 6. click row 2 (tone3): must play tone3, then advance EXACTLY once ---"
+PC=$(count "AURORA play title=")
+click row2
+sleep 1.5
+# With blend ON the handoff fires ~1.85 s into a 4 s song, so 1.5 s in we
+# can assert BOTH: the click started tone3, and no premature blend handoff
+# happened (a polluted clock would have fired it at 0.1-1.5 s).
+if [ "$(lastplay)" = "AURORA play title=tone3" ]; then
+  ok "clicked row 2 plays tone3, and still tone3 at 1.5 s (no phantom handoff)"
+else
+  bad "clicked row 2 -> $(lastplay)"
+fi
+# Then let the blend handoff + data-end advance play out (chain: tone3 ->
+# tone4 [handoff] -> tone5 [data end]; accept either as the last one).
+waituntil 7 "AURORA play title=tone4"
+sleep 1.2   # the debug log flushes on an async queue — let it settle
+PD=$(count "AURORA play title=")
+NEW=$((PD - PC))
+case "$(lastplay)" in
+  "AURORA play title=tone4"|"AURORA play title=tone5")
+    ok "tone3 ended -> advance chain landed on tone4/tone5 (play lines +$NEW, last: $(lastplay))" ;;
+  *)
+    bad "expected advance to tone4/tone5 after tone3 ended (play lines +$NEW, last: $(lastplay))" ;;
+esac
+
+echo "--- 7. re-click row 3 (tone4) NEAR ITS END: must restart tone4, not double-advance ---"
+# tone4 is 4 s and started ~4-6 s ago; wait until it is deep into the song.
+sleep 3.0
+click row3
+sleep 1.5
+if [ "$(lastplay)" = "AURORA play title=tone4" ]; then
+  ok "re-click near the end restarts tone4 (no phantom advance)"
+else
+  bad "re-click near the end produced: $(lastplay)"
+fi
+waituntil 8 "AURORA advance: queue exhausted"
+
+echo "--- 8. pause with space: transport clock must FREEZE ---"
+click row1
+sleep 1.2
 PAUSED=0
 for attempt in 1 2 3; do
   front
@@ -211,18 +306,46 @@ if [ "$PAUSED" = "1" ]; then
 else
   bad "no pause after 3 space attempts (frontmost flake?)"
 fi
-# Async log flush can reorder lines, so vote over the last 12 tap peaks
-# rather than reading the last 3.
+read -r T1A _ _ _ <<< "$(lastclock)"
+sleep 1.8
+read -r T1B _ _ _ <<< "$(lastclock)"
+if [ -n "${T1A:-}" ] && [ -n "${T1B:-}" ]; then
+  DRIFT=$(awk -v a="$T1A" -v b="$T1B" 'BEGIN{d=a-b; if (d<0) d=-d; printf "%.2f", d}')
+  if awk -v d="$DRIFT" 'BEGIN{exit !(d < 0.30)}'; then
+    ok "clock frozen while paused (drift ${DRIFT}s over 1.8 s)"
+  else
+    bad "clock moved ${DRIFT}s while paused (t $T1A -> $T1B)"
+  fi
+else
+  bad "no clock lines to compare (t1=${T1A:-?} t2=${T1B:-?})"
+fi
+# Resume and confirm the clock advances again.
+front
+sleep 0.4
+osascript -e 'tell application "System Events" to keystroke " "' >/dev/null 2>&1
+sleep 1.5
+if grep -q "AURORA resume" "$LOG" 2>/dev/null; then
+  read -r T2A _ _ _ <<< "$(lastclock)"
+  ok "space resumed; clock at ${T2A:-?} s"
+else
+  bad "no resume line after second space"
+fi
+# Stop the audio again so the final silence vote is clean (the queue would
+# otherwise keep advancing through the remaining test tones).
+front
+sleep 0.4
+osascript -e 'tell application "System Events" to keystroke " "' >/dev/null 2>&1
+sleep 1.5
+
 QUIET=$(grep -o "peak=[0-9.]*" "$LOG" 2>/dev/null | cut -d= -f2 | tail -12 | awk '{n++; if ($1+0 < 0.03) q++} END {print (q != "" ? q : 0) "/" n}')
 if [ "${QUIET%%/*}" -ge 8 ] 2>/dev/null; then
-  ok "silence confirmed after pause ($QUIET of last peaks below 0.03)"
+  ok "silence confirmed at the end ($QUIET of last peaks below 0.03)"
 else
-  bad "still loud after pause (quiet peaks: ${QUIET:-none})"
+  bad "still loud at the end (quiet peaks: ${QUIET:-none})"
 fi
 
-echo "--- 7. library rescan re-synced the queue (stable ids) ---"
-# The real-library rescan (300+ songs) can take 20-40 s; wait briefly for it.
-for i in 1 2 3 4 5 6 7 8 9 10; do
+echo "--- 9. library rescan re-synced the queue (stable ids) ---"
+for i in $(seq 1 10); do
   grep -q "AURORA scan finished count=" "$LOG" 2>/dev/null && break
   sleep 1
 done

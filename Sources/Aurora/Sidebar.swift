@@ -216,7 +216,7 @@ struct SongListView: View {
                         }
                         .buttonStyle(.plain)
                         .background {
-                            if i < 3 { GeoReporter("row\(i)") }
+                            if i < 4 { GeoReporter("row\(i)") }
                         }
                         .contextMenu {
                             Button("Play", systemImage: "play.fill") {

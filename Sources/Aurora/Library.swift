@@ -232,7 +232,15 @@ final class LibraryModel: ObservableObject {
                 }
             }
         }
-        // Stable ordering: keep imported songs first, then the library by album/title.
+        // Stable ordering: imported songs first, then the library by
+        // album/title — with a PATH tiebreaker. The tiebreaker matters: files
+        // with identical tags (very common: same filename under two roots, or
+        // untagged files sharing a title) are otherwise ORDERED BY WHIM —
+        // Swift's sort is not stable, so each rescan can shuffle the tied
+        // songs, and a queue rebuilt from the new order moves the highlight
+        // and the advance order out from under the user ("I picked song 5,
+        // it plays 7"). With the path tiebreaker the same set of files always
+        // yields the same order, so a rescan is a visual no-op.
         let foundPaths = Set(out.map { $0.url.path })
         let imported = songs.filter { $0.isImported && !foundPaths.contains($0.url.path) }
         if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
@@ -243,7 +251,9 @@ final class LibraryModel: ObservableObject {
         result.sort {
             let la = $0.album.lowercased(), ra = $1.album.lowercased()
             if la != ra { return la < ra }
-            return $0.title < $1.title
+            let lt = $0.title.lowercased(), rt = $1.title.lowercased()
+            if lt != rt { return lt < rt }
+            return $0.url.path < $1.url.path
         }
         return result
     }

@@ -47,13 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Kill the grey titlebar strip: make the titlebar transparent with a
     /// BLACK background so it blends into the app's content instead of
     /// floating as an out-of-proportion grey bar over the traffic lights.
+    /// The toolbar itself STAYS VISIBLE (it carries the settings button —
+    /// hiding it made the theme/color controls unreachable on launch); on the
+    /// black, transparent titlebar it blends in as part of the chrome.
     private func applyChrome(to w: NSWindow) {
         w.titlebarAppearsTransparent = true
         w.titleVisibility = .hidden
         w.backgroundColor = .black
-        // An empty unified toolbar renders as a tall grey strip (the
-        // "out-of-proportion bar" complaint) — keep it out of the picture.
-        w.toolbar?.isVisible = false
         // Make the green button enter full screen (not just zoom).
         w.collectionBehavior.insert(.fullScreenPrimary)
     }
