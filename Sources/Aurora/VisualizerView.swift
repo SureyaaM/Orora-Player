@@ -4,15 +4,21 @@
 // redraws at the DISPLAY's refresh rate — 60 Hz, or 120 Hz on the M1 Max
 // ProMotion panel. The peak physics is integrated with a real dt (seconds)
 // and scaled by the canvas height, so the fall speed is identical at either
-// rate: 120 Hz simply makes the peaks fall smoother. When the panel is idle
-// the timeline PAUSES (zero CPU, a truly blank panel) and a 4 Hz wake check
-// re-arms it the moment audio returns.
+// rate: 120 Hz simply makes the peaks fall smoother.
+//
+// The panel has NO background of its own — it IS the app's deep black (OLED
+// off), no bounding box. When the panel is idle the timeline PAUSES (zero
+// CPU) and draws a static FLOOR: one peak-color cap on the bottom row of
+// every column — where the gravity peaks fall to. The caps stay visible with
+// no music, and get pushed up again the moment audio returns (a 4 Hz wake
+// check re-arms the timeline).
 import SwiftUI
 import Combine
 
 /// Local per-view state (backed by @StateObject; @State is a macro in this SDK).
 final class VizLocalState: ObservableObject {
-    /// True when the panel is idle → the TimelineView pauses (blank + free).
+    /// True when the panel is idle → the TimelineView pauses (zero CPU).
+    /// While paused the canvas shows the static cap floor, not a blank.
     /// @Published because the `paused:` parameter is read in body.
     @Published var idle: Bool = true
     /// Wall-clock of the last physics tick. Plain var on purpose: written
@@ -25,16 +31,11 @@ struct VisualizerView: View {
     @StateObject private var local = VizLocalState()
 
     var body: some View {
-        // `paused:` — while idle the timeline emits nothing: no redraws, zero
-        // CPU, and the panel stays fully blank (OLED off). When audio starts,
-        // the wake check below flips `idle` to false and the timeline resumes
-        // at the display's native rate.
         TimelineView(.animation(minimumInterval: nil, paused: local.idle)) { context in
             Canvas { ctx, size in
                 // Drive the peak physics from the display tick. dt-based, so
                 // 60 Hz and 120 Hz ProMotion produce the same fall speed;
-                // scaled by the CANVAS height (an earlier revision scaled by
-                // a fixed row height, which made peaks fall ~100× too fast).
+                // scaled by the CANVAS height.
                 let t = context.date.timeIntervalSinceReferenceDate
                 let dt = t - (local.lastTick ?? t)
                 local.lastTick = t
@@ -44,35 +45,27 @@ struct VisualizerView: View {
                                       accel: app.settings.accel,
                                       dt: dt)
                 }
-                // Idle → pause the timeline and blank the panel. Only the
-                // transition mutates the @Published flag, so a steady
-                // playing/idle state never re-enters the render loop.
+                // Idle → pause the timeline. Only the transition mutates the
+                // @Published flag, so a steady playing/idle state never
+                // re-enters the render loop.
                 let idleNow = !app.engine.isPlaying &&
                     (app.spectrum.peak < 0.003) && (app.spectrum.maxPeak < 0.003)
                 if local.idle != idleNow {
                     local.idle = idleNow
                     if idleNow { local.lastTick = nil }   // fresh dt baseline on wake
                 }
-                // While idle: draw nothing at all (a fully blank panel is
-                // exactly what an unlit OLED display is — no ghost segments).
-                guard !local.idle else { return }
-                draw(ctx: &ctx, size: size)
+                // Idle: the static floor (caps on the bottom row — visible
+                // even with no music). Playing: lit columns + live caps.
+                if local.idle {
+                    drawFloor(ctx: &ctx, size: size)
+                } else {
+                    draw(ctx: &ctx, size: size)
+                }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(app.settings.panelColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(app.settings.panelBorder, lineWidth: 1)
-                )
-        )
-        .overlay(alignment: .topLeading) {
-            Text("AURORA · 25-BAND SPECTRUM")
-                .font(.system(size: 9, weight: .bold)).kerning(2)
-                .foregroundStyle(Color(hex: "#39445C"))
-                .padding(10)
-        }
+        // No background, no bounding box, no title overlay — the panel IS the
+        // app's deep black and the user wants a clean display. Bar scaling
+        // derives from the canvas size, so this changes nothing about the bars.
         // Wake check: while the timeline is paused the draw closure never
         // runs, so a 4 Hz timer has to notice audio returning. `liveLevel`
         // reads the analyzer's RAW bands (updated on the audio thread even
@@ -86,30 +79,29 @@ struct VisualizerView: View {
         }
     }
 
-    private func draw(ctx: inout GraphicsContext, size: CGSize) {
-        let settings = app.settings
-        let spec = app.spectrum
+    /// Segment geometry, derived from the canvas size. Shared by the playing
+    /// render and the idle floor so BOTH use identical bar sizing:
+    /// 25 columns of small rounded rectangles, aspect 4:1 (wider than tall),
+    /// all the SAME size; the row count adapts to the panel (8 on tall
+    /// panels, up to 120 on wide ones) so the display fills its space.
+    private struct VizGeo {
+        let n: Int
+        let bw: CGFloat
+        let bandGap: CGFloat
+        let segH: CGFloat
+        let rGap: CGFloat
+        let rows: Int
+        let originX: CGFloat
+        let baseY: CGFloat
+    }
 
+    private func geometry(size: CGSize) -> VizGeo? {
         let pad: CGFloat = 12
         let w = size.width - pad * 2
         let h = size.height - pad * 2
-        guard w > 60, h > 40 else { return }
+        guard w > 60, h > 40 else { return nil }
 
-        let main = settings.mainColor
-        let peak = settings.peakColor
-
-        // --- LED-segment geometry (Sony VX-555 / Vio look) -------------------
-        // 25 columns of small rounded rectangles, aspect 4:1 (wider than
-        // tall), all the SAME size. The column count is fixed at 25; the
-        // number of SEGMENT ROWS adapts to the panel so the display fills
-        // the space: wide panels get more (shorter) rows, tall panels fewer.
-        // Everything is derived from one segment height, so the 4:1 ratio
-        // and the "identical segments" rule hold at every window size.
-        //
-        // Nothing is drawn where the level is zero — a quiet track shows a
-        // blank panel (no "LED off" grid); segments only appear as music
-        // plays, from the bottom up.
-        let n = spec.displayBands.count
+        let n = app.spectrum.displayBands.count
         let gap: CGFloat = 0.5, rowGap: CGFloat = 0.5   // in segment-height units
         let widthUnits = CGFloat(n) * 4 + CGFloat(n - 1) * gap   // total width in segH units
         let segH_w = w / widthUnits                 // size that fills the WIDTH
@@ -118,10 +110,9 @@ struct VisualizerView: View {
         var segH: CGFloat
         var rows: Int
         if segH_w <= segH_h8 {
-            // Wide/normal panel: width binds; choose rows that fill the height.
-            // No tight cap here: segment size is set by the WIDTH, so adding
-            // rows just fills vertical space (this is what made the old 48-cap
-            // leave dead bands of black above/below on wide windows).
+            // Wide/normal panel: width binds; choose rows that fill the height
+            // (no tight cap — segments are sized by width, so extra rows just
+            // fill vertical space).
             segH = segH_w
             rows = min(max(Int(h / ((1 + rowGap) * segH)), 8), 120)
         } else {
@@ -137,38 +128,59 @@ struct VisualizerView: View {
         let totalW = bw * CGFloat(n) + bandGap * CGFloat(n - 1)
         let originX = pad + max(0, (w - totalW) / 2)
         let originY = pad + max(0, (h - colH) / 2)
-        let baseY = originY + colH
+        return VizGeo(n: n, bw: bw, bandGap: bandGap, segH: segH, rGap: rGap,
+                      rows: rows, originX: originX, baseY: originY + colH)
+    }
+
+    /// Idle state: the static FLOOR — one peak-color cap on the BOTTOM row of
+    /// every column. This is where the gravity peaks fall to, and they remain
+    /// visible (the user's reference line) even when no music plays; while
+    /// playing, draw() pushes them up to the tops of the lit columns.
+    private func drawFloor(ctx: inout GraphicsContext, size: CGSize) {
+        guard let g = geometry(size: size) else { return }
+        let radius = max(1, g.segH * 0.15)
+        var path = Path()
+        for i in 0..<g.n {
+            let x = g.originX + CGFloat(i) * (g.bw + g.bandGap)
+            let y = g.baseY - g.segH   // row 0 — the bottom row
+            path.addRoundedRect(in: CGRect(x: x, y: y, width: g.bw, height: g.segH),
+                                cornerSize: CGSize(width: radius, height: radius))
+        }
+        ctx.fill(path, with: .color(app.settings.peakColor))
+    }
+
+    private func draw(ctx: inout GraphicsContext, size: CGSize) {
+        guard let g = geometry(size: size) else { return }
+        let main = app.settings.mainColor
+        let peak = app.settings.peakColor
+        let spec = app.spectrum
 
         // Two batched paths (one fill each) keep 1000+ segments cheap.
         var litPath = Path()
         var tailPath = Path()
-        let radius = max(1, segH * 0.15)
+        let radius = max(1, g.segH * 0.15)
 
-        for i in 0..<n {
+        for i in 0..<g.n {
             let v = CGFloat(spec.displayBands[i])
             let pv = CGFloat(spec.peaks[i])
-            let x = originX + CGFloat(i) * (bw + bandGap)
-            let lit = min(rows, Int((v * CGFloat(rows)).rounded()))
-            let peakRow = min(rows, Int((pv * CGFloat(rows)).rounded()))
+            let x = g.originX + CGFloat(i) * (g.bw + g.bandGap)
+            let lit = min(g.rows, Int((v * CGFloat(g.rows)).rounded()))
+            let peakRow = min(g.rows, Int((pv * CGFloat(g.rows)).rounded()))
 
             for r in 0..<lit {
-                let y = baseY - CGFloat(r + 1) * segH - CGFloat(max(0, r)) * rGap
-                litPath.addRoundedRect(in: CGRect(x: x, y: y, width: bw, height: segH),
+                let y = g.baseY - CGFloat(r + 1) * g.segH - CGFloat(max(0, r)) * g.rGap
+                litPath.addRoundedRect(in: CGRect(x: x, y: y, width: g.bw, height: g.segH),
                                         cornerSize: CGSize(width: radius, height: radius))
             }
-            // Peak cap: drawn at max(peak, lit) — while a column is RISING
-            // or steady it rides directly on top of the lit column (the
-            // "pushed up" part), and when the level drops it separates and
-            // falls under gravity (the "gravity" part). The old
-            // `peakRow > lit` guard made the cap appear only AFTER the
-            // drop, so the top of a rising column read as "only cyan".
+            // Peak cap: drawn at max(peak, lit) — while a column is RISING or
+            // steady it rides directly on top of the lit column (the "pushed
+            // up" part), and when the level drops it separates and falls under
+            // gravity. Clamped to the topmost existing row so a fully-lit
+            // column can't push the cap one row above the panel.
             if lit > 0 || peakRow >= 1 {
-                // Clamp to the topmost existing row: a fully-lit column
-                // (lit == rows) would otherwise push the cap one row above
-                // the column area — outside the panel on tall windows.
-                let capRow = min(rows - 1, max(peakRow, lit))
-                let y = baseY - CGFloat(capRow + 1) * segH - CGFloat(max(0, capRow)) * rGap
-                tailPath.addRoundedRect(in: CGRect(x: x, y: y, width: bw, height: segH),
+                let capRow = min(g.rows - 1, max(peakRow, lit))
+                let y = g.baseY - CGFloat(capRow + 1) * g.segH - CGFloat(max(0, capRow)) * g.rGap
+                tailPath.addRoundedRect(in: CGRect(x: x, y: y, width: g.bw, height: g.segH),
                                          cornerSize: CGSize(width: radius, height: radius))
             }
         }

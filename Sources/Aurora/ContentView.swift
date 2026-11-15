@@ -66,9 +66,14 @@ struct ContentView: View {
                 Button {
                     app.library.rescanAsync()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    if app.library.scanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
                 }
-                .help("Re-scan music folders")
+                .disabled(app.library.scanning)
+                .help("Refresh: re-scan the music folders in Settings")
             }
         }
     }

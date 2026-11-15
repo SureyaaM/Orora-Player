@@ -54,19 +54,6 @@ struct SidebarView: View {
 
             SongListView()
                 .frame(maxHeight: .infinity)
-
-            HStack(spacing: 6) {
-                if app.library.scanning {
-                    ProgressView().controlSize(.small)
-                    Text("Scanning…")
-                } else {
-                    Text("\(app.library.songs.count) songs · \(app.library.rootNames)")
-                }
-            }
-            .font(.caption2)
-            .foregroundStyle(Color(hex: "#5A6478"))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 8)
         }
         .background(settings.panelColor.opacity(0.5))
     }

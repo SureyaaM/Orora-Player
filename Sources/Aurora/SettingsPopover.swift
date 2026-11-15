@@ -59,29 +59,27 @@ struct SettingsPopover: View {
             Divider()
 
             // MARK: Visualizer colors — independent of the theme
+            // One color well per color (the well IS the swatch — one icon,
+            // click to change). The earlier well + decorative-rectangle pair
+            // read as "two icons per color".
             VStack(alignment: .leading, spacing: 8) {
                 Text("VISUALIZER COLORS")
                     .font(.caption2).fontWeight(.bold).kerning(2)
                     .foregroundStyle(Color(hex: "#5A6478"))
 
-                HStack(spacing: 10) {
-                    ColorPicker("Bars", selection: Binding(
+                HStack(spacing: 16) {
+                    ColorPicker("Bar", selection: Binding(
                         get: { Color(hex: s.mainHex) },
                         set: { s.mainHex = $0.hexString }
                     ))
                     .font(.caption)
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: s.mainHex)).frame(width: 34, height: 14)
 
-                    ColorPicker("Peak caps", selection: Binding(
+                    ColorPicker("Peak", selection: Binding(
                         get: { Color(hex: s.peakHex) },
                         set: { s.peakHex = $0.hexString }
                     ))
                     .font(.caption)
                     Spacer()
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(hex: s.peakHex)).frame(width: 34, height: 14)
                 }
             }
 

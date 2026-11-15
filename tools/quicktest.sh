@@ -12,7 +12,8 @@
 #   4. re-clicking the current song near its end doesn't double-advance
 #   5. space pauses; the transport clock is FROZEN while paused
 #   + the standing checks: single-click play, real audio, silence at the end,
-#     rescan queue re-sync.
+#     rescan queue re-sync, and VISUAL captures (mid-play, idle floor,
+#     settings popover) for screenshot review.
 #
 # Short audio (~20 s of quiet test tones at the user's low volume),
 # unattended-safe (ends paused + quits).
@@ -355,6 +356,21 @@ if [ -n "$SCAN" ]; then
   ok "$SCAN -> subsequent ops logged $Q (queue follows the scan, ids stable)"
 else
   echo "  (no scan-finished line yet — rescan still running; skip)"
+fi
+
+echo "--- 10. idle state: cap FLOOR visible, clean panel, no footer/label ---"
+sleep 3   # let any peaks fall to the bottom row
+screencapture -x -l"$WID" /tmp/aurora_idle.png 2>/dev/null && echo "  captured /tmp/aurora_idle.png" || echo "  (idle capture failed)"
+
+echo "--- 11. settings popover: one color well per band color ---"
+if click btn-settings; then
+  sleep 1.2
+  screencapture -x /tmp/aurora_pop.png 2>/dev/null && echo "  captured /tmp/aurora_pop.png" || echo "  (popover capture failed)"
+  front
+  osascript -e 'tell application "System Events" to keystroke "escape"' >/dev/null 2>&1
+  sleep 0.5
+else
+  bad "settings button not clickable (popover check skipped)"
 fi
 
 # The test imported looping tones and repeat may be on — make sure nothing
