@@ -81,6 +81,13 @@ final class SpectrumAnalyzer {
         NSLog("%@", msg)
         if let path = logFile, let data = (msg + "\n").data(using: .utf8) {
             logQueue.async {
+                // FileHandle(forWritingAtPath:) returns nil when the file does
+                // not exist yet — create it on first use, otherwise every line
+                // is silently dropped for GUI launches.
+                if !FileManager.default.fileExists(atPath: path) {
+                    try? data.write(to: URL(fileURLWithPath: path))
+                    return
+                }
                 if let h = FileHandle(forWritingAtPath: path) {
                     h.seekToEndOfFile()
                     h.write(data)

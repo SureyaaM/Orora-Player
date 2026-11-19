@@ -23,12 +23,24 @@ struct ContentView: View {
             }
             VStack(spacing: 10) {
                 VisualizerView()
-                    .frame(minHeight: 120)
+                    // Small floor on purpose: on a short window the viz must
+                    // COMPRESS (fewer rows), not push the transport off the
+                    // bottom of the window.
+                    .frame(minHeight: 56)
                 TransportStrip()
             }
             .padding(14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(.top, 38)
+        // OUTERMOST on purpose: the window's safe-area top inset (the toolbar
+        // band) varies across window states — 174 pt in the initial window,
+        // 38 pt once state-restored — which reflowed the whole layout 136 pt
+        // after launch and left a dead click-zone where rows "were" (and a
+        // 136-px jump the user saw). Ignoring the safe area OUTSIDE the
+        // constant 38-pt toolbar inset makes the layout identical in every
+        // window state: content always starts 38 pt down, top-aligned.
+        .ignoresSafeArea()
         .background(
             // Deep black — OLED pixels off. Themes never tint the background.
             Color.black.ignoresSafeArea()
@@ -38,6 +50,26 @@ struct ContentView: View {
             ui.window?.titlebarAppearsTransparent = true
             ui.window?.titleVisibility = .hidden
             ui.window?.isMovableByWindowBackground = true
+            // Hard floor on the window size: below this the center column
+            // (viz + transport) could overflow and clip the visualizer.
+            ui.window?.contentMinSize = NSSize(width: 600, height: 300)
+            // Dev channel (AURORA_DEBUG only): drive the popover via a control
+            // file. WHY: while the popover is open, its NSWindow (arrow +
+            // shadow hit area) extends over the very settings button that
+            // toggles it — a synthesized click on the button lands in the
+            // popover's own window and the toggle never fires (observed 3
+            // runs running; the show=0 event simply never came). A file
+            // command bypasses every window/key race: the harness writes
+            // "open"/"close" (AURORA_POP_CONTROL), this polls it twice a second.
+            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+               let ctl = ProcessInfo.processInfo.environment["AURORA_POP_CONTROL"] {
+                Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                    let cmd = (try? String(contentsOfFile: ctl, encoding: .utf8))?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if cmd == "close" && ui.showSettings { ui.showSettings = false }
+                    else if cmd == "open" && !ui.showSettings { ui.showSettings = true }
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -61,10 +93,15 @@ struct ContentView: View {
                         .padding(18)
                         .frame(width: 320)
                 }
+                .onChange(of: ui.showSettings) { on in
+                    if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                        SpectrumAnalyzer.debugLog("AURORA popover show=" + (on ? "1" : "0"))
+                    }
+                }
             }
             ToolbarItem(placement: .automatic) {
                 Button {
-                    app.library.rescanAsync()
+                    app.library.rescanAsync { [weak app] in app?.resyncQueue() }
                 } label: {
                     if app.library.scanning {
                         ProgressView().controlSize(.small)
@@ -73,6 +110,7 @@ struct ContentView: View {
                     }
                 }
                 .disabled(app.library.scanning)
+                .background(GeoReporter("btn-refresh"))
                 .help("Refresh: re-scan the music folders in Settings")
             }
         }

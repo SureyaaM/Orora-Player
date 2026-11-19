@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// because WindowGroup windows may not exist yet at launch).
     func applicationDidFinishLaunching(_ notification: Notification) {
         enforceMinSize(tries: 12)
+        enforceTestWindow(tries: 12)
         observeWindowChrome()
     }
 
@@ -40,6 +41,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !found, tries > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 self?.enforceMinSize(tries: tries - 1)
+            }
+        }
+    }
+
+    /// Dev hook (AURORA_DEBUG only): AURORA_WINDOW="x,y,w,h" — force the exact
+    /// window frame (x,y = top-left, CGWindow convention). Why it exists:
+    /// macOS state restoration can restore the test window at a stale
+    /// position/size — or, worst, MULTIPLE windows (one per stale saved frame),
+    /// which hides the main window behind another app and sends every
+    /// synthesized click somewhere else. The quicktest relies on a fixed
+    /// geometry; forcing the frame makes it deterministic, and any extra
+    /// restored duplicate is closed.
+    private func enforceTestWindow(tries: Int) {
+        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+              let raw = ProcessInfo.processInfo.environment["AURORA_WINDOW"], !raw.isEmpty else { return }
+        let p = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard p.count == 4, let screen = NSScreen.main else { return }
+        let targets = NSApp.windows.filter { $0.styleMask.contains(.resizable) && $0.contentView != nil }
+        for (i, w) in targets.enumerated() {
+            if i == 0 {
+                var f = w.frame
+                f.size = NSSize(width: p[2], height: p[3])
+                f.origin = NSPoint(x: p[0], y: screen.frame.height - p[1] - p[3])
+                w.setFrame(f, display: true)
+                w.makeKeyAndOrderFront(nil)
+                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    SpectrumAnalyzer.debugLog("AURORA window forced to \(Int(p[0])),\(Int(p[1])) \(Int(p[2]))x\(Int(p[3]))")
+                }
+            } else {
+                w.close()   // stale restored duplicate — test runs need exactly one window
+                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    SpectrumAnalyzer.debugLog("AURORA window: closed stale restored duplicate (\(i))")
+                }
+            }
+        }
+        if targets.isEmpty, tries > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.enforceTestWindow(tries: tries - 1)
             }
         }
     }
@@ -86,6 +125,11 @@ struct AuroraApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 720, minHeight: 400)
         }
+        // Open at the size the user's window settles to (state-restore
+        // target). Without this the window opens at the content's ideal
+        // size first, then state-restore resizes it a moment later — the
+        // one visible "morph" at launch.
+        .defaultSize(width: 932, height: 624)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(after: .appTermination) {
@@ -100,7 +144,7 @@ struct AuroraApp: App {
             }
             CommandMenu("Library") {
                 Button("Re-scan Music Folders") {
-                    app.library.rescanAsync { [weak app] _ in app?.resyncQueue() }
+                    app.library.rescanAsync { [weak app] in app?.resyncQueue() }
                 }
                 Button("Create Playlist…") { app.createPlaylist() }
             }

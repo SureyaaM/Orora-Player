@@ -9,6 +9,7 @@ final class AppModel: ObservableObject {
     let engine = PlaybackEngine()
     let settings = VisualizerSettings()
     let spectrum = SpectrumAnalyzer()
+    let displayGuard = DisplaySleepGuard()
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -66,10 +67,20 @@ final class AppModel: ObservableObject {
         // The spectrum must tap the engine's main-mixer; attach it once both exist.
         engine.attachSpectrum(spectrum)
 
+        // Keep the display awake while audio plays (movie-style), release it
+        // on pause/stop so an idle machine can still sleep normally.
+        engine.$isPlaying
+            .receive(on: RunLoop.main)
+            .sink { [weak self] playing in
+                self?.displayGuard.setActive(playing)
+            }
+            .store(in: &cancellables)
+
         // Wire track end -> advance (respecting blend).
         engine.onTrackFinished = { [weak self] in
             guard let self else { return }
             if self.settings.repeatMode == .one {
+                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil { SpectrumAnalyzer.debugLog("AURORA trigger=repeat-one") }
                 if let song = self.currentSong { self.play(song: song) }
                 return
             }
@@ -107,21 +118,25 @@ final class AppModel: ObservableObject {
         // popped a modal dialog over healthy launches). Never when the dev hook
         // already imported files.
         let devImport = ProcessInfo.processInfo.environment["AURORA_IMPORT"]
-        library.rescanAsync { [weak self] isEmpty in
-            guard let self else { return }
-            // A scan that finished mid-playback replaced the library array.
-            // Stable ids keep the same UUIDs, so re-derive the queue and its
-            // index from the current song — the highlight/position must not jump.
-            self.resyncQueue()
-            guard isEmpty, self.library.songs.isEmpty, devImport == nil else { return }
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
-            }
-            self.openPanel { urls in
+        // NO scan at launch: load the SAVED library list (a JSON file — zero
+        // folder access, so no Music/Apple-Music permission prompts until the
+        // user hits Refresh or adds a folder in Settings). A truly empty
+        // library (first launch, nothing saved) gets the import panel.
+        library.loadLibrary()
+        resyncQueue()
+        if library.songs.isEmpty, devImport == nil {
+            // Let the window come up before the modal panel.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, self.library.songs.isEmpty else { return }
                 if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                    SpectrumAnalyzer.debugLog(String(format: "AURORA panel: user chose %d items", urls.count))
+                    SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
                 }
-                self.importURLs(urls)
+                self.openPanel { urls in
+                    if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                        SpectrumAnalyzer.debugLog(String(format: "AURORA panel: user chose %d items", urls.count))
+                    }
+                    self.importURLs(urls)
+                }
             }
         }
 
@@ -191,9 +206,15 @@ final class AppModel: ObservableObject {
         }
         let paths = Set(urls.map { $0.path })
         library.markImported(paths: paths)
+        // No rescan here — a folder walk would re-trigger permission prompts
+        // for exactly what the user just asked for. The imported songs are
+        // merged in memory, re-sorted and PERSISTED; the next Refresh
+        // reconciles them with the folders.
+        library.resort()
         library.saveImported()
-        library.rescanAsync { [weak self] _ in self?.resyncQueue() }
+        library.saveLibrary()
         queue = library.songs
+        resyncQueue()
         objectWillChange.send()
     }
 
@@ -210,6 +231,9 @@ final class AppModel: ObservableObject {
     }
 
     func select(source: SourceKind) {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=select " + String(describing: source) + " current=" + (currentSong?.title ?? "nil"))
+        }
         selectedSource = source
         let songs = sourceSongs
         queue = songs
@@ -325,6 +349,9 @@ final class AppModel: ObservableObject {
         let remaining = engine.duration - engine.currentTime
         guard remaining > 0, remaining <= settings.blendSecs + 0.2 else { return }
         guard let next = resolveNext(after: song) else { return }
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=blend -> " + next.title)
+        }
         play(song: next, fade: min(settings.blendSecs, max(0.1, remaining)))
         blendArmed = true   // play() resets the flag; re-assert it
     }
@@ -354,6 +381,9 @@ final class AppModel: ObservableObject {
     }
 
     func playAll() {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=playall")
+        }
         let songs = sourceSongs   // the current list, respecting any search filter
         guard !songs.isEmpty else { return }
         queue = songs
@@ -363,6 +393,14 @@ final class AppModel: ObservableObject {
     }
 
     func playNext() {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=next")
+        }
+        // Spotify behavior: at the END of the queue the next button does
+        // nothing (repeat off) — songAt() modulo-wraps, so without this
+        // guard the button silently restarted the queue at song 1 (the
+        // "next skips several songs" W4-2 report).
+        if currentPosition + 1 >= queue.count && settings.repeatMode != .all { return }
         if let s = songAt(currentPosition + 1) {
             queueIndex = (queueIndex + 1) % max(1, queue.count)
             play(song: s)
@@ -370,11 +408,20 @@ final class AppModel: ObservableObject {
     }
 
     func playPrevious() {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=prev")
+        }
         if engine.currentTime > 3 {
             seek(to: 0)
             return
         }
         let p = currentPosition - 1
+        // Spotify behavior: at the START of the queue, previous restarts the
+        // first song (never wraps to the end) unless repeating all.
+        if p < 0 && settings.repeatMode != .all {
+            seek(to: 0)
+            return
+        }
         if let s = songAt(p < 0 ? max(0, queue.count - 1) : p) {
             queueIndex = (queueIndex - 1 + queue.count) % max(1, queue.count)
             play(song: s)
@@ -382,6 +429,9 @@ final class AppModel: ObservableObject {
     }
 
     func togglePlayPause() {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=togglepp current=" + (currentSong?.title ?? "nil") + " playing=" + (engine.isPlaying ? "1" : "0"))
+        }
         if currentSong != nil {
             if engine.isPlaying { engine.pause() } else { engine.resume() }
         } else {
@@ -391,8 +441,11 @@ final class AppModel: ObservableObject {
 
     // MARK: Playlists (stored as references — original files never copied)
 
-    func createPlaylist() {
-        library.addPlaylist(Playlist(name: "New Playlist"))
+    func createPlaylist(_ name: String = "New Playlist") {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA trigger=createplaylist (prompt already returned)")
+        }
+        library.addPlaylist(Playlist(name: name))
         objectWillChange.send()
     }
 
@@ -405,6 +458,12 @@ final class AppModel: ObservableObject {
     func removeAt(index: Int, playlistID: String) {
         guard let id = UUID(uuidString: playlistID) else { return }
         library.removeSong(at: index, playlistID: id)
+        objectWillChange.send()
+    }
+
+    func removeFromPlaylist(_ song: Song, playlistID: String) {
+        guard let id = UUID(uuidString: playlistID) else { return }
+        library.removeFromPlaylist(songID: song.id, playlistID: id)
         objectWillChange.send()
     }
 

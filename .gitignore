@@ -3,3 +3,7 @@ build/
 .DS_Store
 tools/.aurora_click
 tools/.aurora_winid
+tools/.aurora_scroll
+tools/.aurora_rclick
+tools/.aurora_front
+tools/.aurora_key

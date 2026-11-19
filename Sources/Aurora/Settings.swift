@@ -1,4 +1,5 @@
-// Settings.swift — theme (accent) + independent visualizer colors + physics, persisted
+// Settings.swift — theme (accent) + independent visualizer colors + physics,
+// persisted; plus named COLOR PACKS (savable/appliable looks).
 import SwiftUI
 import Foundation
 
@@ -51,6 +52,12 @@ final class VisualizerSettings: ObservableObject {
             : Self.presets.first(where: { $0.id == theme })?.accent ?? "#00E5FF"
         return Color(hex: hex)
     }
+    /// The accent as a hex string (what a color pack stores for it).
+    var resolvedAccentHex: String {
+        theme == "custom"
+            ? accentHex
+            : Self.presets.first(where: { $0.id == theme })?.accent ?? "#00E5FF"
+    }
     var mainColor: Color { Color(hex: mainHex) }
     var peakColor: Color { Color(hex: peakHex) }
 
@@ -60,9 +67,72 @@ final class VisualizerSettings: ObservableObject {
     var bgBase: Color { .black }
     var bgTop: Color { .black }
     var bgBottom: Color { .black }
-    /// Raised cards (visualizer panel, transport card): barely-above-black.
+    /// Raised cards (transport card, turntable deck): barely-above-black.
     var panelColor: Color { Color(hex: "#101216") }
     var panelBorder: Color { Color(hex: "#23262C") }
+
+    // MARK: Color packs — named saved looks (colors + physics)
+
+    struct Pack: Codable, Identifiable, Hashable {
+        var id: UUID = UUID()
+        var name: String
+        var accentHex: String
+        var mainHex: String
+        var peakHex: String
+        var hangMs: Double
+        var accel: Double
+        var blendSecs: Double
+    }
+
+    private static let packsKey = "colorPacks.v1"
+
+    var packs: [Pack] {
+        guard let data = UserDefaults.standard.data(forKey: Self.packsKey),
+              let list = try? JSONDecoder().decode([Pack].self, from: data) else { return [] }
+        return list
+    }
+
+    private func setPacks(_ list: [Pack]) {
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: Self.packsKey)
+        }
+        objectWillChange.send()
+    }
+
+    /// Save the current look under a name. Re-saving an existing name
+    /// (case-insensitive) updates that pack in place.
+    func savePack(name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        var list = packs
+        let current = Pack(name: n, accentHex: resolvedAccentHex, mainHex: mainHex,
+                           peakHex: peakHex, hangMs: hangMs, accel: accel, blendSecs: blendSecs)
+        if let i = list.firstIndex(where: { $0.name.caseInsensitiveCompare(n) == .orderedSame }) {
+            var p = list[i]
+            p.accentHex = current.accentHex; p.mainHex = current.mainHex
+            p.peakHex = current.peakHex; p.hangMs = current.hangMs
+            p.accel = current.accel; p.blendSecs = current.blendSecs
+            list[i] = p
+        } else {
+            list.append(current)
+        }
+        setPacks(list)
+    }
+
+    func applyPack(_ p: Pack) {
+        accentHex = p.accentHex
+        theme = "custom"
+        mainHex = p.mainHex
+        peakHex = p.peakHex
+        hangMs = p.hangMs
+        accel = p.accel
+        blendSecs = p.blendSecs
+        objectWillChange.send()
+    }
+
+    func deletePack(_ id: UUID) {
+        setPacks(packs.filter { $0.id != id })
+    }
 }
 
 extension Color {
@@ -85,5 +155,23 @@ extension Color {
             String(format: "%02X", Int((min(1, max(0, x)) * 255).rounded()))
         }
         return "#\(c2(ns.redComponent))\(c2(ns.greenComponent))\(c2(ns.blueComponent))"
+    }
+}
+
+extension String {
+    /// True for #RGB / #RRGGBB (case-insensitive, optional '#').
+    var isHexColor: Bool {
+        var s = trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 3 || s.count == 6 else { return false }
+        return s.allSatisfy { $0.isHexDigit }
+    }
+    /// Uppercased, '#' -prefixed form (empty input stays empty).
+    var normalizedHex: String {
+        var s = trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard !s.isEmpty else { return "" }
+        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
+        return "#\(s)"
     }
 }

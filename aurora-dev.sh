@@ -20,9 +20,9 @@
 cd "$(dirname "$0")"
 
 ARGS=()
-for v in AURORA_IMPORT AURORA_DEBUG AURORA_DEBUG_FILE AURORA_MUSIC_ROOT; do
+for v in AURORA_IMPORT AURORA_DEBUG AURORA_DEBUG_FILE AURORA_MUSIC_ROOT AURORA_WINDOW AURORA_POP_CONTROL; do
   if [ -n "${!v}" ]; then ARGS+=(--env "$v=${!v}"); fi
 done
 
-open -n "${ARGS[@]}" ./build/Aurora.app
+open -n -F "${ARGS[@]}" ./build/Aurora.app   # -F: no state restoration (deterministic test window)
 echo "Aurora launched via open (debug file: ${AURORA_DEBUG_FILE:-off})"

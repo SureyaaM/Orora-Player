@@ -1,6 +1,7 @@
 // GeoReporter.swift — reports a view's frame to the debug file
 import SwiftUI
 import Combine
+import AppKit
 
 /// Reports this view's frame (in the window's `.global` space) to the debug
 /// file so scripted tests can click the exact reported center — no pixel
@@ -38,5 +39,64 @@ struct GeoReporter: View {
         SpectrumAnalyzer.debugLog(String(
             format: "AURORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
             name, f.minX, f.minY, f.width, f.height))
+    }
+}
+
+/// Bridges to the hosting `NSWindow` (NSViewRepresentable exposes the window
+/// its view is attached to) so a reporter can convert to SCREEN coordinates.
+struct WindowProbe: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView(frame: .zero)
+        DispatchQueue.main.async { onWindow(v.window) }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { onWindow(nsView.window) }
+    }
+}
+
+final class ScreenGeoBox: ObservableObject {
+    @Published var win: NSWindow?
+}
+
+/// Like GeoReporter, but logs the frame in SCREEN coordinates (window origin
+/// + content-view inset + the view's `.global` frame, top-left origin). For
+/// controls that live in the SETTINGS POPOVER — its SwiftUI `.global` space
+/// is relative to the popover's own window, not the main one, so a plain
+/// GeoReporter there can't be combined with the main window's origin. The
+/// logged x/y are click-ready as-is.
+struct ScreenGeo: View {
+    let name: String
+    @StateObject private var box = ScreenGeoBox()
+
+    init(_ name: String) { self.name = name }
+
+    static let clock = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        GeometryReader { g in
+            WindowProbe { box.win = $0 }
+                .frame(width: 0, height: 0)
+                .onAppear { report(g) }
+                .onChange(of: g.size) { _ in report(g) }
+                .onReceive(Self.clock) { _ in report(g) }
+        }
+    }
+
+    private func report(_ g: GeometryProxy) {
+        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+              let w = box.win, w.isVisible else { return }
+        let f = g.frame(in: .global)
+        let screenH = NSScreen.screens.first?.frame.height ?? 0
+        // SwiftUI `.global` is the WINDOW's top-left (y down) — it already
+        // includes the content-view inset, so only the window's screen
+        // origin is added (NSWindow frames are bottom-left origin, y up).
+        let winTop = screenH - w.frame.maxY
+        SpectrumAnalyzer.debugLog(String(
+            format: "AURORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
+            name, w.frame.minX + f.minX,
+                  winTop + f.minY,
+                  f.width, f.height))
     }
 }

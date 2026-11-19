@@ -17,38 +17,46 @@ struct SidebarView: View {
                 app.select(source: .recent)
             }
 
-            if !app.library.playlists.isEmpty {
-                header("Playlists", top: true)
-                ForEach(app.library.playlists) { pl in
-                    sourceRow("text.line.3.text", pl.name,
-                              count: pl.songIDs.count,
-                              active: app.selectedSource == .playlist(pl.id.uuidString)) {
+            // Playlists — ALWAYS visible (Spotify-style), even when empty.
+            header("Playlists", top: true)
+            ForEach(app.library.playlists) { pl in
+                sourceRow("text.line.3.text", pl.name,
+                          count: pl.songIDs.count,
+                          active: app.selectedSource == .playlist(pl.id.uuidString)) {
+                    app.select(source: .playlist(pl.id.uuidString))
+                }
+                .contextMenu {
+                    Button("Play", systemImage: "play.fill") {
+                        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                            SpectrumAnalyzer.debugLog("AURORA trigger=playlistctx")
+                        }
                         app.select(source: .playlist(pl.id.uuidString))
+                        app.playAll()
                     }
-                    .contextMenu {
-                        Button("Add to… \(pl.name)", systemImage: "plus") {}
-                        Divider()
-                        Button("Rename", systemImage: "pencil") {
-                            let name = prompt("Rename playlist", current: pl.name)
-                            if let name, !name.isEmpty {
-                                app.renamePlaylist(name, id: pl.id.uuidString)
-                            }
-                        }
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            app.deletePlaylist(id: pl.id.uuidString)
+                    Divider()
+                    Button("Rename", systemImage: "pencil") {
+                        let name = prompt("Rename playlist", current: pl.name)
+                        if let name, !name.isEmpty {
+                            app.renamePlaylist(name, id: pl.id.uuidString)
                         }
                     }
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        app.deletePlaylist(id: pl.id.uuidString)
+                    }
                 }
-                Button {
-                    app.createPlaylist()
-                } label: {
-                    Label("New Playlist", systemImage: "plus")
-                        .font(.callout)
-                        .foregroundStyle(Color(hex: "#8A94A8"))
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 14).padding(.vertical, 6)
             }
+            Button {
+                if let name = prompt("New playlist", current: ""), !name.isEmpty {
+                    app.createPlaylist(name)
+                }
+            } label: {
+                Label("New Playlist", systemImage: "plus.square")
+                    .font(.callout)
+                    .foregroundStyle(app.settings.accent)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(GeoReporter("btn-newplaylist"))
 
             Divider().background(Color(hex: "#232C3E")).padding(.horizontal, 10)
 
@@ -96,6 +104,9 @@ struct SidebarView: View {
     }
 
     private func prompt(_ title: String, current: String) -> String? {
+        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            SpectrumAnalyzer.debugLog("AURORA prompt open title=\(title)")
+        }
         let alert = NSAlert()
         alert.messageText = title
         alert.addButton(withTitle: "OK")
@@ -110,6 +121,14 @@ struct SidebarView: View {
     }
 }
 
+/// Popover-local scroll state. Backed by an ObservableObject box because
+/// this SDK generation backs @State as a macro the build can't load — the
+/// same workaround ContentView/TransportStrip use for their local state.
+final class ScrollBox: ObservableObject {
+    @Published var target: Int? = nil
+    @Published var nonce = 0
+}
+
 struct SongListView: View {
     @EnvironmentObject var app: AppModel
     /// Focus intent for the search field. AppKit parks the window's first
@@ -119,6 +138,8 @@ struct SongListView: View {
     /// model's space-key monitor only exempts the field when the user has
     /// intentionally focused it.
     @FocusState private var searchFocused: Bool
+    /// One-shot "scroll to row" requests (the AURORA_SCROLL_TO dev hook).
+    @StateObject private var scroll = ScrollBox()
 
     var songs: [Song] {
         switch app.selectedSource {
@@ -185,47 +206,56 @@ struct SongListView: View {
             .padding(.horizontal, 12).padding(.bottom, 8)
             .help("Play every song in this list, in order")
 
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(songs.enumerated()), id: \.element.id) { i, song in
-                        // Single click plays — the same behavior Spotify's
-                        // left pane uses. A Button (not onTapGesture) is the
-                        // reliable click target on macOS: double-tap gestures
-                        // fire erratically in a LazyVStack/ScrollView and
-                        // force-clicks were needed to trigger them.
-                        Button {
-                            app.queue = songs
-                            app.play(song: song)
-                        } label: {
-                            SongRow(index: i + 1, song: song,
-                                     isCurrent: app.currentSong?.id == song.id,
-                                     isPlaying: app.engine.isPlaying)
-                        }
-                        .buttonStyle(.plain)
-                        .background {
-                            if i < 4 { GeoReporter("row\(i)") }
-                        }
-                        .contextMenu {
-                            Button("Play", systemImage: "play.fill") {
-                                app.queue = songs
-                                app.play(song: song)
+            // List (NOT ScrollView+LazyVStack, NOT a SwiftUI List): lazy
+            // containers on macOS recycle rows after a scroll and the
+            // recycled rows can desync from what they display — a click
+            // lands on the row that USED to be there (song 50's tap plays
+            // song 52), and a SwiftUI overlay "fixing" taps swallows the
+            // scroll. An AppKit NSTableView resolves clicks against live
+            // geometry and scrolls natively; the rows host SwiftUI content
+            // for visuals only. See SongTable.swift.
+            SongTable(
+                app: app,
+                songs: songs,
+                currentSongID: app.currentSong?.id,
+                isPlaying: app.engine.isPlaying,
+                playlists: app.library.playlists,
+                onPlaySong: { song in
+                    app.queue = songs
+                    app.play(song: song)
+                },
+                scrollToken: scroll.target.map { (index: $0, nonce: scroll.nonce) }
+            )
+            .padding(.horizontal, 6)
+            .frame(maxHeight: .infinity)
+            .onAppear {
+                // Debug hook for scripted tests: AURORA_SCROLL_TO=<index>
+                // scrolls the list to that row (centered) and logs the
+                // outcome. Retries until the library has loaded (onAppear
+                // can fire first) — gives tests a deterministic, trackpad-
+                // free way to reach a deep row.
+                if let s = ProcessInfo.processInfo.environment["AURORA_SCROLL_TO"],
+                   let idx = Int(s), idx >= 0 {
+                    func attempt(_ n: Int) {
+                        guard !songs.isEmpty else {
+                            if n < 30 {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { attempt(n + 1) }
                             }
-                            ForEach(app.library.playlists) { pl in
-                                Button("Add to \(pl.name)", systemImage: "plus") {
-                                    app.addToPlaylist(song, playlistID: pl.id.uuidString)
-                                }
-                            }
+                            return
                         }
+                        let target = min(idx, songs.count - 1)
+                        scroll.target = target
+                        scroll.nonce += 1
+                        SpectrumAnalyzer.debugLog("AURORA scrollTo idx=\(target) id=\(songs[target].id)")
                     }
+                    attempt(0)
                 }
-                .padding(.horizontal, 6)
             }
         }
     }
 }
 
 struct SongRow: View {
-    let index: Int
     let song: Song
     let isCurrent: Bool
     let isPlaying: Bool
@@ -233,24 +263,22 @@ struct SongRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Group {
-                if isCurrent && isPlaying {
-                    HStack(spacing: 2) {
-                        ForEach(0..<3) { i in
-                            Capsule()
-                                .fill(app.settings.accent)
-                                .frame(width: 2.5, height: [6, 11, 5][i])
-                                .transition(.scale)
-                        }
+            // No index numbering: numbers clipped/wrapped at 3 digits and ate
+            // horizontal space for little value (the user asked for the titles
+            // to have that room). The 16 pt slot is kept solely as the
+            // equalizer home for the currently playing row, so non-current
+            // rows start flush left and their titles get the full width.
+            if isCurrent && isPlaying {
+                HStack(spacing: 2) {
+                    ForEach(0..<3) { i in
+                        Capsule()
+                            .fill(app.settings.accent)
+                            .frame(width: 2.5, height: [6, 11, 5][i])
+                            .transition(.scale)
                     }
-                    .frame(width: 16)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                } else {
-                    Text("\(index)")
-                        .font(.caption2).monospacedDigit()
-                        .foregroundStyle(Color(hex: "#5A6478"))
-                        .frame(width: 16, alignment: .leading)
                 }
+                .frame(width: 16)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title)
@@ -272,7 +300,11 @@ struct SongRow: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(isCurrent ? app.settings.accent.opacity(0.12) : Color.clear)
         )
-        .contentShape(Rectangle())
+        // Display only. All row input (click to play, right-click menu) is
+        // handled by the SongTable's row container — the hosting view this
+        // row lives in is hit-test-invisible. Keeping any SwiftUI gesture or
+        // context menu here would create a second, competing input path in a
+        // nested hosting view (which neither fires reliably nor can trap-safely).
     }
 
     func format(_ s: Double) -> String {

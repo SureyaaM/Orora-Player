@@ -99,37 +99,51 @@ struct VisualizerView: View {
         let pad: CGFloat = 12
         let w = size.width - pad * 2
         let h = size.height - pad * 2
-        guard w > 60, h > 40 else { return nil }
+        guard w > 60, h > 24 else { return nil }
 
         let n = app.spectrum.displayBands.count
         let gap: CGFloat = 0.5, rowGap: CGFloat = 0.5   // in segment-height units
         let widthUnits = CGFloat(n) * 4 + CGFloat(n - 1) * gap   // total width in segH units
         let segH_w = w / widthUnits                 // size that fills the WIDTH
-        let segH_h8 = h / (8 * (1 + rowGap))       // size that fills the HEIGHT with 8 rows
+        let segH_h8 = h / (8 * (1 + rowGap))        // size that fills the HEIGHT with 8 rows
 
         var segH: CGFloat
         var rows: Int
         if segH_w <= segH_h8 {
-            // Wide/normal panel: width binds; choose rows that fill the height
-            // (no tight cap — segments are sized by width, so extra rows just
-            // fill vertical space).
+            // Wide/normal panel: width binds; let the ROWS fill whatever
+            // height remains — with a 1-row floor, not 8. A short canvas
+            // (small window) must get FEWER rows, never a grid taller than
+            // itself: the old 8-row floor made the grid overflow the top of
+            // the panel exactly when the window was short.
             segH = segH_w
-            rows = min(max(Int(h / ((1 + rowGap) * segH)), 8), 120)
+            rows = max(1, min(Int(h / ((1 + rowGap) * segH)), 120))
         } else {
             // Tall/narrow panel: height binds with the base 8-row look.
             segH = segH_h8
             rows = 8
         }
 
-        let bw = segH * 4                          // 4:1
-        let bandGap = segH * gap
-        let rGap = segH * rowGap
-        let colH = CGFloat(rows) * segH + CGFloat(rows - 1) * rGap
+        // Final safety clamp: rounding can still put the grid a hair over
+        // the canvas — if so, shrink the segments until it fits. The grid
+        // must NEVER overflow the panel in either direction.
+        var bw = segH * 4
+        var bandGap = segH * gap
+        var rGap = segH * rowGap
+        var colH = CGFloat(rows) * segH + CGFloat(rows - 1) * rGap
+        if colH > h {
+            let k = h / colH
+            segH *= k; bw *= k; bandGap *= k; rGap *= k; colH = h
+        }
+
         let totalW = bw * CGFloat(n) + bandGap * CGFloat(n - 1)
         let originX = pad + max(0, (w - totalW) / 2)
-        let originY = pad + max(0, (h - colH) / 2)
+        // BOTTOM-ANCHORED: the baseline (and the idle floor) ALWAYS sit on
+        // the bottom of the panel; any slack goes ABOVE the grid. So high
+        // middle channels rise into the slack and can never push anything
+        // out of the top of the screen.
+        let baseY = pad + h
         return VizGeo(n: n, bw: bw, bandGap: bandGap, segH: segH, rGap: rGap,
-                      rows: rows, originX: originX, baseY: originY + colH)
+                      rows: rows, originX: originX, baseY: baseY)
     }
 
     /// Idle state: the static FLOOR — one peak-color cap on the BOTTOM row of
@@ -177,12 +191,17 @@ struct VisualizerView: View {
             // up" part), and when the level drops it separates and falls under
             // gravity. Clamped to the topmost existing row so a fully-lit
             // column can't push the cap one row above the panel.
-            if lit > 0 || peakRow >= 1 {
-                let capRow = min(g.rows - 1, max(peakRow, lit))
-                let y = g.baseY - CGFloat(capRow + 1) * g.segH - CGFloat(max(0, capRow)) * g.rGap
-                tailPath.addRoundedRect(in: CGRect(x: x, y: y, width: g.bw, height: g.segH),
-                                         cornerSize: CGSize(width: radius, height: radius))
-            }
+            // Peak cap: ALWAYS drawn, on every column, at max(peak, lit).
+            // A silent column keeps its cap resting on the BOTTOM row (row 0) —
+            // pixel-identical to the idle floor — so caps are never "missing".
+            // While a column is RISING or steady the cap rides on top of the
+            // lit column (the "pushed up" part); when the level drops it
+            // separates and falls back to the floor under gravity. Clamped to
+            // the topmost row so a fully-lit column can't push it above panel.
+            let capRow = min(g.rows - 1, max(peakRow, lit))
+            let y = g.baseY - CGFloat(capRow + 1) * g.segH - CGFloat(max(0, capRow)) * g.rGap
+            tailPath.addRoundedRect(in: CGRect(x: x, y: y, width: g.bw, height: g.segH),
+                                     cornerSize: CGSize(width: radius, height: radius))
         }
 
         if !litPath.isEmpty { ctx.fill(litPath, with: .color(main)) }
