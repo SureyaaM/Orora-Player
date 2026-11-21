@@ -34,7 +34,16 @@ struct SongTable: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        // Deep black (OLED) comes from the SwiftUI Color.black layer below.
+        // NSScrollView's draw flag only covers the scroll view's own frame:
+        // the CLIP VIEW (contentView) has its own separate drawsBackground
+        // flag that defaults to true, and it paints the system control
+        // background (dark grey in dark mode) behind the table — that was
+        // the "grey pane". Both layers must opt out, and the table itself
+        // must not paint its default control background either.
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.contentView.backgroundColor = .clear
         scroll.borderType = .noBorder
 
         let table = NSTableView()
@@ -121,15 +130,21 @@ extension SongTable {
 
         /// A click anywhere on the row: select (keeps keyboard/arrow-nav
         /// continuity) and play. Consumed here — the table never sees the
-        /// event, so there is exactly one code path per click.
+        /// event, so there is exactly one code path per click. The row is
+        /// resolved from the click's LIVE position in the table, not from
+        /// this container's cached rowIndex: a recycled container can lag a
+        /// render or two behind a re-sorted list, and the position — not the
+        /// cache — is the ground truth for which row the user hit.
         override func mouseDown(with event: NSEvent) {
-            owner?.rowTapped(row: rowIndex)
+            owner?.rowTapped(row: rowIndex, event: event)
         }
 
         /// Right-click: the row's context menu, presented by the coordinator
-        /// at the cursor (Play + per-playlist add/remove, built from live data).
+        /// at the cursor (Play + per-playlist add/remove, built from live
+        /// data). Row resolved from live geometry for the same reason as
+        /// mouseDown above.
         override func rightMouseDown(with event: NSEvent) {
-            owner?.showRowMenu(row: rowIndex, at: event.locationInWindow)
+            owner?.showRowMenu(row: rowIndex, event: event)
         }
     }
 
@@ -211,6 +226,10 @@ extension SongTable {
                     c.wasPlaying = parent.isPlaying
                     c.wasTitle = song.title
                 }
+                // Keep the cached row index in step with wherever the table
+                // actually has this container installed (it is the fallback
+                // for live-geometry resolution in rowTapped/showRowMenu).
+                c.rowIndex = row
             }
         }
 
@@ -275,19 +294,42 @@ extension SongTable {
 
         // MARK: Input
 
+        /// Resolve the row a click actually hit, from its live position in
+        /// the table. Falls back to the container's cached rowIndex when the
+        /// table is gone (it cannot be — the container lives in it — but the
+        /// fallback keeps the path total).
+        private func resolveRow(_ cached: Int, at event: NSEvent?) -> Int {
+            guard let t = table, let e = event else { return cached }
+            let p = t.convert(e.locationInWindow, from: nil)
+            let live = t.row(at: p)
+            if live >= 0, live < t.numberOfRows { return live }
+            return cached
+        }
+
         /// A left-click landed on a row container (the hosting view is
         /// hit-test-invisible, so the click can only arrive here). Select the
         /// row in the table — which keeps arrow-key navigation anchored where
         /// the user just clicked — then play. This is the single, direct
         /// click path: no reliance on the event reaching the table, on the
         /// table's selection change, or on a hosting view forwarding it.
-        func rowTapped(row: Int) {
-            guard row >= 0, row < parent.songs.count else { return }
-            table?.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        func rowTapped(row: Int, event: NSEvent? = nil) {
+            let resolved = resolveRow(row, at: event)
+            guard resolved >= 0, resolved < parent.songs.count else { return }
+            table?.selectRowIndexes(IndexSet(integer: resolved), byExtendingSelection: false)
             if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tableclick idx=%d", row))
+                // "shown" is the title the clicked container is DISPLAYING —
+                // the user's perception of what they clicked. The test
+                // harness asserts shown == played; a desync between the two
+                // is exactly the "click plays another song" bug.
+                var line = "AURORA trigger=tableclick idx=\(resolved)"
+                if resolved != row { line += " (container row=\(row))" }
+                let clicked = row >= 0 && row < table?.numberOfRows ?? 0
+                    ? (table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? RowContainer)?.wasTitle
+                    : nil
+                line += " shown=\(clicked ?? "?")"
+                SpectrumAnalyzer.debugLog(line)
             }
-            parent.onPlaySong(parent.songs[row])
+            parent.onPlaySong(parent.songs[resolved])
         }
 
         /// Fires on selection changes the TABLE itself makes — i.e. keyboard
@@ -335,9 +377,12 @@ extension SongTable {
         }
 
         /// Right-click on a row container: present the menu at the cursor.
-        func showRowMenu(row: Int, at windowPoint: NSPoint) {
-            guard let menu = buildMenu(for: row) else { return }
-            menu.popUp(positioning: nil, at: windowPoint, in: nil)
+        /// Row resolved from live geometry (same rationale as rowTapped).
+        func showRowMenu(row: Int, event: NSEvent? = nil) {
+            let resolved = resolveRow(row, at: event)
+            guard let menu = buildMenu(for: resolved) else { return }
+            let at = event?.locationInWindow ?? NSPoint.zero
+            menu.popUp(positioning: nil, at: at, in: nil)
         }
 
         func tableView(_ tableView: NSTableView, menuForTableColumn tableColumn: NSTableColumn?, row: Int) -> NSMenu? {

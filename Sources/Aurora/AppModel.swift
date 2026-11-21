@@ -157,6 +157,55 @@ final class AppModel: ObservableObject {
             }
         }
 
+        // Dev hook (headless click replay): AURORA_CLICK_TEST="4,9,2,4;R;0,4,2"
+        // — numbers are row indices of the CURRENT displayed source; R/L switch
+        // to Recently Played / Library. Each step waits AURORA_CLICK_INTERVAL
+        // seconds (default 2), ';' waits 12 s (load/transition). Every
+        // simulated click logs the song displayed at that row, performs the
+        // same model ops the SongTable handler does (queue = list; play(song:))
+        // and dumps the whole displayed list afterwards — a mis-play shows up
+        // here if the model data flow is at fault, and NOT if it is the
+        // AppKit hit-test layer (which this hook bypasses).
+        if let test = ProcessInfo.processInfo.environment["AURORA_CLICK_TEST"], !test.isEmpty {
+            let interval = ProcessInfo.processInfo.environment["AURORA_CLICK_INTERVAL"].flatMap { Double($0) } ?? 2.0
+            Task { @MainActor in
+                func displayedList() -> [Song] {
+                    switch self.selectedSource {
+                    case .library: return self.library.filteredSongs
+                    case .recent: return self.library.recentlyPlayed
+                    case .playlist(let id):
+                        if let pl = self.library.playlists.first(where: { $0.id == UUID(uuidString: id) }) {
+                            return pl.songIDs.compactMap { sid in self.library.songs.first { $0.id == sid } }
+                        }
+                        return []
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000) // loadLibrary settles
+                for step in test.split(separator: ";") {
+                    for token in step.split(separator: ",") {
+                        let t = token.trimmingCharacters(in: .whitespaces)
+                        try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                        if t == "R" { self.select(source: .recent) }
+                        else if t == "L" { self.select(source: .library) }
+                        else if let r = Int(t) {
+                            let displayed = displayedList()
+                            guard displayed.indices.contains(r) else {
+                                SpectrumAnalyzer.debugLog("AURORA testclick OOR row=\(r) count=\(displayed.count)")
+                                continue
+                            }
+                            let song = displayed[r]
+                            SpectrumAnalyzer.debugLog("AURORA testclick src=\(self.selectedSource == .recent ? "recent" : "lib") row=\(r) shown=\(song.title)")
+                            self.queue = displayed
+                            self.play(song: song)
+                        }
+                        SpectrumAnalyzer.debugLog("AURORA testmap [\(displayedList().prefix(15).map(\.title).joined(separator: ","))]")
+                    }
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                }
+                SpectrumAnalyzer.debugLog("AURORA clicktest done")
+            }
+        }
+
         // Keep the active queue in step with the library. NOTE: this is the
         // CONSERVATIVE path (resyncQueue), not select(source:): a scan
         // finishing while the user has a queue must not rebuild it out from

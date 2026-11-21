@@ -26,6 +26,9 @@ final class DisplaySleepGuard {
 
     /// Create the assertions while `active` (playing), release them otherwise.
     func setActive(_ active: Bool) {
+        // Dev/test escape: AURORA_NO_GUARD=1 skips the power assertions so
+        // scripted runs never wake the display.
+        guard ProcessInfo.processInfo.environment["AURORA_NO_GUARD"] == nil else { return }
         if active, !self.active { arm() }
         if !active, self.active { disarm() }
     }

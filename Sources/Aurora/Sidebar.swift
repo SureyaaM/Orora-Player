@@ -12,10 +12,12 @@ struct SidebarView: View {
                       active: app.selectedSource == .library) {
                 app.select(source: .library)
             }
+            .background(GeoReporter("btn-src-library"))
             sourceRow("clock", "Recently Played", count: app.library.recentlyPlayed.count,
                       active: app.selectedSource == .recent) {
                 app.select(source: .recent)
             }
+            .background(GeoReporter("btn-src-recent"))
 
             // Playlists — ALWAYS visible (Spotify-style), even when empty.
             header("Playlists", top: true)

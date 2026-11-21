@@ -419,7 +419,7 @@ clickscreen() {
 }
 
 count() {
-  grep -c "$1" "$LOG" 2>/dev/null || true
+  grep -cE "$1" "$LOG" 2>/dev/null || true
 }
 
 # lastclock -> "t dur playing song" of the most recent 1 Hz clock line.
@@ -473,15 +473,15 @@ echo "--- 2. single-click row 0 plays tone1 (one click, no re-click) ---"
 # appears only when a real click lands on row N and resolves to it. With
 # acceptsFirstMouse even a non-active window dispatches on the FIRST click —
 # the old "I have to click the song again" bug is a regression test here.
-PT0=$(count 'AURORA trigger=tableclick idx=0$')
+PT0=$(count 'AURORA trigger=tableclick idx=0\b')
 click row0
 sleep 1.5
-if [ "$(count 'AURORA trigger=tableclick idx=0$')" -gt "$PT0" ]; then
+if [ "$(count 'AURORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
   ok "single click on row 0 dispatched (tableclick idx=0)"
 else
   click row0 -28
   sleep 1.5
-  if [ "$(count 'AURORA trigger=tableclick idx=0$')" -gt "$PT0" ]; then
+  if [ "$(count 'AURORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
     ok "single click dispatched (after 28pt origin correction)"
   else
     bad "row click never dispatched (no tableclick idx=0 line; last trigger: $(grep 'AURORA trigger' "$LOG" | tail -1))"
@@ -494,6 +494,38 @@ if [ -n "${PEAK:-}" ] && awk "BEGIN{exit !($PEAK > 0.05)}"; then
 else
   bad "no audible signal (peak: ${PEAK:-none})"
 fi
+
+echo "--- 2c. click-pattern replay (the reported alternating mis-play) ---"
+# The user's exact pattern: a song is playing, click row 5 -> row 7 plays,
+# next click is fine, next one skips again... A desync between the recycled
+# row container's cached index and the (re-sorted) list does that. Each
+# click is ~3.5 s apart (inside the 3-4 s test tones, i.e. WHILE playing)
+# and is judged by the app's own trigger log: shown= (what the clicked row
+# DISPLAYS — the user's perception) must equal the song that then plays.
+PATTERN_FAILS=0
+for i in 1 2 3 4 5 6 7; do
+  R=$(echo "4 9 2 4 5 5 5" | cut -d' ' -f$i)
+  LOG_BASELINE=$(wc -l < "$LOG")
+  click "row$R" >/dev/null
+  waituntil_new 5 "AURORA trigger=tableclick"
+  TRIG=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep "AURORA trigger=tableclick" | tail -1)
+  SHOWN=$(echo "$TRIG" | sed -n 's/.* shown=//p')
+  sleep 1.0
+  PLAYED=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep -o "AURORA play title=[^ ]*" | tail -1 | sed 's/AURORA play title=//')
+  if [ -n "${SHOWN:-}" ] && [ "${SHOWN:-}" = "${PLAYED:-}" ]; then
+    ok "row $R: shown='$SHOWN' -> played '$PLAYED'"
+  else
+    PATTERN_FAILS=1
+    bad "row $R: shown='${SHOWN:-?}' -> played='${PLAYED:-?}'  [${TRIG:-no trigger line}]"
+  fi
+  # Scroll a little between clicks (real wheel events): recycles row
+  # containers the way a 280-song browsing session does, then scroll back
+  # before the next click. Stale cached indices only desync on this path.
+  read -r CX CY <<< "$(wingeom row0)"
+  [ -n "${CX:-}" ] && [ -n "${CY:-}" ] && { "$SCROLL" "$CX" "$CY" -8 8 >/dev/null; sleep 1; "$SCROLL" "$CX" "$CY" -8 -8 >/dev/null; sleep 1; }
+  sleep 1.5
+done
+[ "$PATTERN_FAILS" -eq 0 ] && ok "pattern replay: every click played exactly the song it displayed"
 
 echo "--- 2b. scroll moves the list; what you see is what you click; right-click menu ---"
 # Bug 1 (dead scroll): real wheel events in the LEFT pane (not the window
@@ -557,6 +589,47 @@ fi
 
 echo "--- 3. capture (LED display + transport + toolbar) ---"
 screencapture -x -l"$WID" "$SHOT" 2>/dev/null && echo "  captured $SHOT" || echo "  (capture failed — display may be asleep)"
+
+echo "--- 3b. list pane is deep black (reported grey pane) ---"
+# Sample the reported row frames in the window capture (Retina-scaled). The
+# row geometry is window-top-left based (the v4 click path proves it: clicks
+# at reported centers land on the right row), so capture pixels map 1:1.
+# Grey controlBackgroundColor (~230 in light appearance) fails; the fixed
+# pane (deep theme black, near 0) passes.
+ROW0LINE=$(grep "AURORA geom row0 " "$LOG" 2>/dev/null | tail -1)
+[ -z "$ROW0LINE" ] && ROW0LINE=$(grep "AURORA geom row" "$LOG" 2>/dev/null | head -1)
+PYBIN=$(command -v python3)
+$PYBIN -c "import PIL" 2>/dev/null || PYBIN=/opt/homebrew/bin/python3
+if [ -f "$SHOT" ] && [ -n "$ROW0LINE" ]; then
+  if $PYBIN - "$SHOT" "$ROW0LINE" 932 624 <<'PY'
+import re, sys
+from PIL import Image
+path, rowline, wp, hp = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
+m = re.search(r"x=([0-9.]+) y=([0-9.]+) w=([0-9.]+) h=([0-9.]+)", rowline)
+if not m:
+    print("  (no parsable row frame)"); sys.exit(0)
+x, y, w, h = (float(g) for g in m.groups())
+img = Image.open(path).convert("RGB")
+W, H = img.size
+sx, sy = W / wp, H / hp
+vals = []
+for r in range(8):
+    cy = int((y + r * 39 + h / 2) * sy)
+    for fx in (0.15, 0.5, 0.85):
+        cx = int((x + w * fx) * sx)
+        if 0 <= cy < H and 0 <= cx < W:
+            p = img.getpixel((cx, cy))
+            vals.append(sum(p) / 3)
+if not vals:
+    print("  (capture smaller than expected; sample missed)"); sys.exit(0)
+avg = sum(vals) / len(vals)
+print(f"  list pane luminance: avg {avg:.1f} (min {min(vals):.0f} / max {max(vals):.0f}, {len(vals)} samples)")
+sys.exit(0 if avg < 35 else 1)
+PY
+  then ok "list pane is deep black (no grey)"; else bad "list pane is not deep black (grey?)"; fi
+else
+  bad "could not sample the list pane (no capture or no row geometry)"
+fi
 
 echo "--- 4. seek tone1 mid-song (baseline) ---"
 S0=$(count "AURORA seek")
@@ -661,7 +734,7 @@ fi
 echo "--- 6. click row 2 (tone3): must play tone3, then advance EXACTLY once ---"
 PC=$(count "AURORA play title=")
 PC3=$(count "AURORA play title=tone3")
-PT2=$(count 'AURORA trigger=tableclick idx=2$')
+PT2=$(count 'AURORA trigger=tableclick idx=2\b')
 click row2
 sleep 1.5
 # With blend ON the handoff fires ~1.85 s into a 4 s song, so 1.5 s in we
@@ -669,7 +742,7 @@ sleep 1.5
 # happened (a polluted clock would have fired it at 0.1-1.5 s).
 if [ "$(lastplay)" = "AURORA play title=tone3" ]; then
   ok "clicked row 2 plays tone3, and still tone3 at 1.5 s (no phantom handoff)"
-elif [ "$(count 'AURORA trigger=tableclick idx=2$')" -gt "$PT2" ] && [ "$(count 'AURORA play title=tone3')" -gt "$PC3" ]; then
+elif [ "$(count 'AURORA trigger=tableclick idx=2\b')" -gt "$PT2" ] && [ "$(count "AURORA play title=tone3")" -gt "$PC3" ]; then
   # The app's own tap log is the arbiter: if the overlay received the tap,
   # resolved it to row 2, and tone3 got a play line, the click worked —
   # whatever the assertion clock says (a slow `front` can push the check
@@ -697,12 +770,12 @@ echo "--- 7. re-click row 3 (tone4) NEAR ITS END: must restart tone4, not double
 sleep 3.0
 LOG_BASELINE=$(wc -l < "$LOG")
 PC4=$(count "AURORA play title=tone4")
-PT3=$(count 'AURORA trigger=tableclick idx=3$')
+PT3=$(count 'AURORA trigger=tableclick idx=3\b')
 click row3
 sleep 1.5
 if [ "$(lastplay)" = "AURORA play title=tone4" ]; then
   ok "re-click near the end restarts tone4 (no phantom advance)"
-elif [ "$(count 'AURORA trigger=tableclick idx=3$')" -gt "$PT3" ] && [ "$(count 'AURORA play title=tone4')" -gt "$PC4" ]; then
+elif [ "$(count 'AURORA trigger=tableclick idx=3\b')" -gt "$PT3" ] && [ "$(count "AURORA play title=tone4")" -gt "$PC4" ]; then
   ok "tap received, resolved row 3, tone4 (re)played (slow-front timing drift; app correct)"
 else
   bad "re-click near the end produced: $(lastplay)"
