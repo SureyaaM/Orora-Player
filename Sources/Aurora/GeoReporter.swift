@@ -30,11 +30,16 @@ struct GeoReporter: View {
         }
     }
 
-    /// One shared 2 s tick for all reporters.
-    static let clock = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
+    /// One shared 2 s tick for all reporters. An empty stream in a normal launch
+    /// (their `report` is a no-op then anyway) so a dozen or so views don't each
+    /// keep a repeating main-runloop timer alive for nothing.
+    static var clock: AnyPublisher<Date, Never> {
+        guard ProcessInfo.processInfo.isDebugHooked else { return Empty().eraseToAnyPublisher() }
+        return Timer.publish(every: 2.0, on: .main, in: .common).autoconnect().eraseToAnyPublisher()
+    }
 
     private func report(_ g: GeometryProxy) {
-        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil else { return }
+        guard ProcessInfo.processInfo.isDebugHooked else { return }
         let f = g.frame(in: .global)
         SpectrumAnalyzer.debugLog(String(
             format: "AURORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
@@ -72,7 +77,10 @@ struct ScreenGeo: View {
 
     init(_ name: String) { self.name = name }
 
-    static let clock = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
+    static var clock: AnyPublisher<Date, Never> {
+        guard ProcessInfo.processInfo.isDebugHooked else { return Empty().eraseToAnyPublisher() }
+        return Timer.publish(every: 2.0, on: .main, in: .common).autoconnect().eraseToAnyPublisher()
+    }
 
     var body: some View {
         GeometryReader { g in
@@ -85,7 +93,7 @@ struct ScreenGeo: View {
     }
 
     private func report(_ g: GeometryProxy) {
-        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+        guard ProcessInfo.processInfo.isDebugHooked,
               let w = box.win, w.isVisible else { return }
         let f = g.frame(in: .global)
         let screenH = NSScreen.screens.first?.frame.height ?? 0

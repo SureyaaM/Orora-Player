@@ -61,7 +61,7 @@ struct ContentView: View {
             // runs running; the show=0 event simply never came). A file
             // command bypasses every window/key race: the harness writes
             // "open"/"close" (AURORA_POP_CONTROL), this polls it twice a second.
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+            if ProcessInfo.processInfo.isDebugHooked,
                let ctl = ProcessInfo.processInfo.environment["AURORA_POP_CONTROL"] {
                 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
                     let cmd = (try? String(contentsOfFile: ctl, encoding: .utf8))?
@@ -94,7 +94,7 @@ struct ContentView: View {
                         .frame(width: 320)
                 }
                 .onChange(of: ui.showSettings) { on in
-                    if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    if ProcessInfo.processInfo.isDebugHooked {
                         SpectrumAnalyzer.debugLog("AURORA popover show=" + (on ? "1" : "0"))
                     }
                 }

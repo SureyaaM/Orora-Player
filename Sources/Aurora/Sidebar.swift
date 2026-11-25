@@ -29,7 +29,7 @@ struct SidebarView: View {
                 }
                 .contextMenu {
                     Button("Play", systemImage: "play.fill") {
-                        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                        if ProcessInfo.processInfo.isDebugHooked {
                             SpectrumAnalyzer.debugLog("AURORA trigger=playlistctx")
                         }
                         app.select(source: .playlist(pl.id.uuidString))
@@ -106,7 +106,7 @@ struct SidebarView: View {
     }
 
     private func prompt(_ title: String, current: String) -> String? {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA prompt open title=\(title)")
         }
         let alert = NSAlert()
@@ -143,17 +143,10 @@ struct SongListView: View {
     /// One-shot "scroll to row" requests (the AURORA_SCROLL_TO dev hook).
     @StateObject private var scroll = ScrollBox()
 
-    var songs: [Song] {
-        switch app.selectedSource {
-        case .library: return app.library.filteredSongs
-        case .recent: return app.library.recentlyPlayed
-        case .playlist(let id):
-            if let pl = app.library.playlists.first(where: { $0.id == UUID(uuidString: id) }) {
-                return pl.songIDs.compactMap { sid in app.library.songs.first { $0.id == sid } }
-            }
-            return []
-        }
-    }
+    /// The currently displayed list for the selected source (library / recently
+    /// played / a playlist) — single source of truth in the model; the view just
+    /// reads it. (Previously this duplicated the switch from AppModel.)
+    var songs: [Song] { app.sourceSongs }
 
     var body: some View {
         VStack(spacing: 0) {

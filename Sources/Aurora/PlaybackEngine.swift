@@ -58,7 +58,28 @@ final class Channel {
 
     /// Bumped on every (re)schedule. `player.stop()` may fire a completion for
     /// the superseded segment; that callback captures the OLD id and is rejected.
+    /// The completion handler runs on the Core Audio render thread while the id
+    /// is bumped on the main thread, so every read and write goes through the
+    /// lock (an unsynchronized Int touched by two threads is undefined behavior).
     private var segmentID = 0
+    private let segmentLock = NSLock()
+
+    /// Next segment id, monotonic (a fresh schedule always wins). Main thread.
+    /// `@discardableResult`: `endSegment` calls it purely to bump the id (so a
+    /// stale completion is rejected) and ignores the returned value.
+    @discardableResult
+    private func nextSegmentID() -> Int {
+        segmentLock.lock(); defer { segmentLock.unlock() }
+        segmentID += 1
+        return segmentID
+    }
+
+    /// Whether `id` is still the current segment. May be called from the audio
+    /// thread (inside the scheduleSegment completion handler).
+    private func isCurrentSegment(_ id: Int) -> Bool {
+        segmentLock.lock(); defer { segmentLock.unlock() }
+        return segmentID == id
+    }
 
     /// 60 Hz volume-ramp timer for this channel (ramps run per channel so a
     /// crossfade fades both sides independently).
@@ -76,7 +97,7 @@ final class Channel {
         dataEnded = true
         // Bump the id FIRST so a completion fired by the stop() below is seen
         // as stale and rejected (no double onFinished → no phantom advance).
-        segmentID += 1
+        nextSegmentID()
         // A finished AVAudioPlayerNode keeps reporting isPlaying == true even
         // after its data is exhausted — without this stop, the transport shows
         // a pause button and a time counter that runs away forever (16:13 /
@@ -92,12 +113,11 @@ final class Channel {
         let remaining = AVAudioFrameCount(max(0, file.length - start))
         cancelRamp()
         dataEnded = false
-        segmentID += 1
-        let id = segmentID
+        let id = nextSegmentID()
         player.stop()   // may fire a completion for the old segment → stale, rejected
         player.scheduleSegment(file, startingFrame: start, frameCount: remaining,
                                at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self, self.segmentID == id else { return }   // stale callback
+            guard let self, self.isCurrentSegment(id) else { return }   // stale callback
             DispatchQueue.main.async { self.endSegment() }
         }
         posBase = seconds
@@ -121,7 +141,7 @@ final class Channel {
     /// Linear volume ramp on this channel's mixer, at 60 Hz (main thread).
     func ramp(to target: Float, over secs: Double) {
         cancelRamp()
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog(String(format: "AURORA ramp start target=%.2f over=%.2f isMain=%d cur=%.2f",
                                        target, secs, Thread.isMainThread ? 1 : 0, mixer.volume))
         }
@@ -134,7 +154,7 @@ final class Channel {
             i += 1
             let f = min(1, Double(i) / Double(steps))
             self.mixer.volume = start + (target - start) * Float(f)
-            if i == 1, ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if i == 1, ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA ramp first step isMain=%d vol=%.3f", Thread.isMainThread ? 1 : 0, self.mixer.volume))
             }
             if f >= 1 { t.invalidate() }

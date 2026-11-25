@@ -128,6 +128,15 @@ extension SongTable {
         /// window forward and require a second click to do anything).
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+        /// A scroll passing over this row: stamp the moment the list moved.
+        /// A press landing within the settle window after such a move is a
+        /// finger-drift artifact — the list shifted between what the user
+        /// was looking at and the press — not an intent (see mouseDown).
+        override func scrollWheel(with event: NSEvent) {
+            owner?.noteMove()
+            super.scrollWheel(with: event)
+        }
+
         /// A click anywhere on the row: select (keeps keyboard/arrow-nav
         /// continuity) and play. Consumed here — the table never sees the
         /// event, so there is exactly one code path per click. The row is
@@ -135,8 +144,26 @@ extension SongTable {
         /// this container's cached rowIndex: a recycled container can lag a
         /// render or two behind a re-sorted list, and the position — not the
         /// cache — is the ground truth for which row the user hit.
+        ///
+        /// Settle guard: if the list moved (a scroll — trackpad finger
+        /// drift — or a re-sort) within the settle window before this
+        /// press, the pointer is over a different row than the one the
+        /// user aimed at; the press is a race, not an intent. Apple Music
+        /// and Spotify swallow such clicks; so do we (default 0.35 s,
+        /// tunable via AURORA_CLICK_WINDOW).
         override func mouseDown(with event: NSEvent) {
-            owner?.rowTapped(row: rowIndex, event: event)
+            guard let owner else { return }
+            let window = ProcessInfo.processInfo.environment["AURORA_CLICK_WINDOW"].flatMap(Double.init) ?? 0.35
+            let sinceMove = Date().timeIntervalSince(owner.lastMoveAt)
+            if sinceMove < window {
+                if ProcessInfo.processInfo.isDebugHooked {
+                    SpectrumAnalyzer.debugLog(String(
+                        format: "AURORA trigger=tableclick idx=%d shown=%@ suppressed moved=%.0fms",
+                        rowIndex, owner.shownTitle(at: rowIndex) ?? "?", sinceMove * 1000))
+                }
+                return
+            }
+            owner.rowTapped(row: rowIndex, event: event)
         }
 
         /// Right-click: the row's context menu, presented by the coordinator
@@ -167,12 +194,26 @@ extension SongTable {
         private var lastIDs: [UUID] = []
         private var lastScrollToken: Int?
         private var geomTimer: Timer?
+        /// The last moment the list under the pointer moved — a scroll
+        /// (trackpad finger drift) or a structural change (a re-sort moves
+        /// rows out from under the user's gaze). A press within the settle
+        /// window after this moment is a race, not an intent (RowContainer
+        /// .mouseDown).
+        var lastMoveAt = Date.distantPast
+        func noteMove() { lastMoveAt = Date() }
+        /// The title a row's installed container is currently displaying
+        /// (the user's perception of what that row shows) — for the debug
+        /// log's shown= field.
+        func shownTitle(at row: Int) -> String? {
+            guard row >= 0, row < table?.numberOfRows ?? 0 else { return nil }
+            return (table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? RowContainer)?.wasTitle
+        }
 
         init(_ parent: SongTable) {
             self.parent = parent
             self.app = parent.app
             super.init()
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 // Keep the geometry oracle fresh even when the scroll is
                 // settled (the harness aims clicks at the LAST reported frame).
                 geomTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -197,12 +238,17 @@ extension SongTable {
             }
             if structureChanged {
                 t.reloadData()
+                // Rows just moved out from under the user's gaze — stamp the
+                // move so a press within the settle window is treated as a
+                // race, not an intent.
+                lastMoveAt = Date()
             } else {
                 renderVisibleRows(t)
             }
             if let token = parent.scrollToken, token.nonce != lastScrollToken {
                 lastScrollToken = token.nonce
                 centerRow(token.index, in: t)
+                lastMoveAt = Date()
             }
         }
 
@@ -316,17 +362,15 @@ extension SongTable {
             let resolved = resolveRow(row, at: event)
             guard resolved >= 0, resolved < parent.songs.count else { return }
             table?.selectRowIndexes(IndexSet(integer: resolved), byExtendingSelection: false)
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 // "shown" is the title the clicked container is DISPLAYING —
                 // the user's perception of what they clicked. The test
                 // harness asserts shown == played; a desync between the two
                 // is exactly the "click plays another song" bug.
                 var line = "AURORA trigger=tableclick idx=\(resolved)"
                 if resolved != row { line += " (container row=\(row))" }
-                let clicked = row >= 0 && row < table?.numberOfRows ?? 0
-                    ? (table?.view(atColumn: 0, row: row, makeIfNecessary: false) as? RowContainer)?.wasTitle
-                    : nil
-                line += " shown=\(clicked ?? "?")"
+                line += " shown=\(shownTitle(at: row) ?? "?")"
+                line += String(format: " sinceMove=%.0fms", Date().timeIntervalSince(lastMoveAt) * 1000)
                 SpectrumAnalyzer.debugLog(line)
             }
             parent.onPlaySong(parent.songs[resolved])
@@ -340,7 +384,7 @@ extension SongTable {
             guard let t = table else { return }
             let row = t.selectedRow
             guard row >= 0, row < parent.songs.count else { return }
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tableclick idx=%d", row))
             }
             parent.onPlaySong(parent.songs[row])
@@ -370,7 +414,7 @@ extension SongTable {
                                           "remove": has] as [String: Any]
                 menu.addItem(item)
             }
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA menu row=%d items=%d", row, menu.numberOfItems))
             }
             return menu
@@ -393,7 +437,7 @@ extension SongTable {
             guard let d = sender.representedObject as? [String: Any],
                   let row = d["row"] as? Int, row < parent.songs.count else { return }
             let song = parent.songs[row]
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tablectx idx=%d", row))
             }
             parent.onPlaySong(song)
@@ -404,7 +448,7 @@ extension SongTable {
                   let row = d["row"] as? Int, let pl = d["pl"] as? String,
                   row < parent.songs.count else { return }
             let song = parent.songs[row]
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tablectx idx=%d pl=%@", row, pl))
             }
             if let remove = d["remove"] as? Bool, remove {
@@ -417,11 +461,11 @@ extension SongTable {
         // MARK: Geometry oracle (AURORA_DEBUG)
 
         func scrollViewDidScroll(_ notification: Notification) {
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil { geomReport() }
+            if ProcessInfo.processInfo.isDebugHooked { geomReport() }
         }
 
         private func geomReport() {
-            guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+            guard ProcessInfo.processInfo.isDebugHooked,
                   let t = table, let window = t.window,
                   let content = t.enclosingScrollView?.contentView else { return }
             let winH = window.frame.height

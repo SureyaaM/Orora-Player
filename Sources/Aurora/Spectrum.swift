@@ -77,7 +77,7 @@ final class SpectrumAnalyzer {
     private static let logFile = ProcessInfo.processInfo.environment["AURORA_DEBUG_FILE"]
 
     static func debugLog(_ msg: String) {
-        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil else { return }
+        guard ProcessInfo.processInfo.isDebugHooked else { return }
         NSLog("%@", msg)
         if let path = logFile, let data = (msg + "\n").data(using: .utf8) {
             logQueue.async {
@@ -194,7 +194,7 @@ final class SpectrumAnalyzer {
             } else {
                 for k in 0..<frames { mono[k] = ch[0][k] }
             }
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 var peak: Float = 0
                 for k in 0..<frames { if abs(mono[k]) > peak { peak = abs(mono[k]) } }
                 Self.debugLog(String(format: "AURORA tap peak=%.4f rate=%.0f", peak, buffer.format.sampleRate))
@@ -247,7 +247,7 @@ final class SpectrumAnalyzer {
             history.removeFirst(history.count - winSize)
         }
 
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             let mn = bands.min() ?? 0, mx = bands.max() ?? 0
             let distinct = Set(bands.map { Int(($0 * 1000).rounded()) }).count
             Self.debugLog(String(format: "AURORA push rate=%.1f frames=%d hist=%d hops=%d bands min=%.3f max=%.3f distinct=%d",

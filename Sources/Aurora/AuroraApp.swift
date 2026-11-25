@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// geometry; forcing the frame makes it deterministic, and any extra
     /// restored duplicate is closed.
     private func enforceTestWindow(tries: Int) {
-        guard ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil,
+        guard ProcessInfo.processInfo.isDebugHooked,
               let raw = ProcessInfo.processInfo.environment["AURORA_WINDOW"], !raw.isEmpty else { return }
         let p = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         guard p.count == 4, let screen = NSScreen.main else { return }
@@ -66,12 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 f.origin = NSPoint(x: p[0], y: screen.frame.height - p[1] - p[3])
                 w.setFrame(f, display: true)
                 w.makeKeyAndOrderFront(nil)
-                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                if ProcessInfo.processInfo.isDebugHooked {
                     SpectrumAnalyzer.debugLog("AURORA window forced to \(Int(p[0])),\(Int(p[1])) \(Int(p[2]))x\(Int(p[3]))")
                 }
             } else {
                 w.close()   // stale restored duplicate — test runs need exactly one window
-                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                if ProcessInfo.processInfo.isDebugHooked {
                     SpectrumAnalyzer.debugLog("AURORA window: closed stale restored duplicate (\(i))")
                 }
             }
