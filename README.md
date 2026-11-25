@@ -1,166 +1,128 @@
-# Aurora — macOS Music Player
+# Aurora
 
-A native macOS desktop music player built with SwiftUI and AVFoundation,
-featuring a real-time 25-band FFT spectrum visualizer driven by the Accelerate
-framework (`vDSP_fft_zrop`), with gravity-peak physics and crossfade blend.
+A music player for macOS, built from scratch in Swift. It plays the MP3s you already own, looks good doing it, and never phones home.
 
-**Requirements:** macOS 13+ (Swift 5 language mode via `swift-tools-version: 5.9`).
-All build/run tools are bundled with Xcode Command Line Tools — no external SDKs.
+Aurora is a native app (SwiftUI + AVFoundation). No account, no subscription, no cloud: it plays the files on your Mac and stays out of your way.
 
-## Build & run
+## What you can do with it
+
+- **Play your local music.** Point it at a folder of MP3s, or let it scan your Music folder, and you have a library.
+- **Playlists.** Group your songs the way you like.
+- **Transport, shuffle, and repeat.** Play, pause, next, previous, and a scrubber you can drag. Shuffle plus repeat (off / all / one).
+- **Crossfade.** The current track fades out as the next fades in, so there is no dead air between songs.
+- **A spectrum visualizer.** 25 frequency bands drawn like a vintage VFD tube meter, with "gravity peaks" that hold their height for a beat before falling.
+- **It keeps your screen awake** while a song plays, so the Mac does not fall asleep mid-track, and it sleeps normally when nothing is playing.
+
+## What you need
+
+- **macOS 13 (Ventura) or later.**
+- **Apple Silicon** (an M1, M2, M3, or M4 Mac). This is a native ARM build.
+- Some MP3 files.
+
+## Getting Aurora
+
+### The easy way: download the app
+
+1. Get the latest build from the **Releases** page of this repository. It is a `.zip` containing `Aurora.app`.
+2. Unzip it and drag `Aurora.app` into your **Applications** folder.
+3. **First launch (one time only):** Aurora is built on a Mac and signed for local use, so macOS does not yet know who to trust. Do not double-click it. Instead, **right-click (or Control-click) `Aurora.app` and choose Open**, then click **Open** in the dialog that appears. That is the whole dance. After that it opens normally, forever.
+
+   It is safe to open: the code is all here under open source, the app makes no network connections, and it never uploads anything. Feel free to read through it before you open it, too.
+4. When Aurora asks for your **Music folder** on first run, click **Allow**. If your music lives somewhere else, or you would rather not grant folder access, click **Import** and pick your files or folders directly.
+
+### The tinkerer way: build it yourself
+
+You will need Xcode 15 or newer (the Command Line Tools are enough), on macOS 13+.
 
 ```bash
-# Debug (default) or release build + bundle repackaging:
-./build.sh debug     # → opens build/Aurora.app
+# clone this repository, then:
+cd aurora
+./build.sh release        # or: ./build.sh debug
 open build/Aurora.app
-
-# Optimised release bundle (code-signed, icon optional):
-./build.sh release
 ```
 
-For quick local smoke testing (no rebuild needed):
+The build script compiles the Swift sources, assembles a proper `.app` bundle, and self-signs it for local use. The built app lands in `build/`.
 
-```bash
-./aurora-dev.sh
-```
+## Using it
 
-The debug runner injects the `AURORA_IMPORT` / `AURORA_DEBUG` environment hooks
-(see below) around the already-built debug executable.
+- **Add your music.** On first launch, allow the Music folder or use Import. From then on the library remembers your files, so you do not have to re-add them.
+- **Playlists.** The **+** in the sidebar creates one. Drag songs in, or right-click a song and choose *Add to Playlist*.
+- **The visualizer.** Three knobs live in Settings:
+  - **Peak Hang Time** (default 150 ms): how long a peak holds before it falls.
+  - **Fall Acceleration** (default 0.8): how fast the falling peaks drop.
+  - **Blend Length** (default 1.2 s): how long the crossfade between songs lasts.
+- **Keyboard.** **Space** is play/pause, anywhere in the app. Everything else works with the mouse.
 
-## Delivery
-
-Copy `build/Aurora.app` into `/Applications`. The bundle is self-contained and
-code-signed for local use (`codesign --force --deep --sign -`), with an
-optional `AppIcon.icns` when the icon has been generated.
-
-## Features
-
-- **Library scan** of `~/Music` (recursive, `.mp3` + `audio/mpeg` content types)
-  plus an import panel with fallback when `~/Music` is inaccessible. Playlists
-  store references only — original files are never copied (cross-platform).
-- **Transport**: Play / Pause / Next / Previous, scrubber with drag-to-seek,
-  Shuffle and Repeat (off / all / one) toggles.
-- **Blend songs (crossfade)**: on by default. The active track fades out while
-  the next fades in, eliminating the silent gap between tracks. Repeat-one loops
-  back onto itself with a seamless crossfade; manual Next/Previous use
-  `min(blendSecs, 0.5)` crossfade and reset the blend arm state.
-- **Spotify-style song list**: the song list is an AppKit `NSTableView` whose
-  rows host SwiftUI content. The row container is the click target (a click
-  plays by the row's own index and works even when the window is not the active
-  one — one click is never swallowed into mere window activation); the visuals
-  are a passive, hit-test-invisible layer. Right-click opens a per-row context
-  menu. This sidesteps the stale-hit-box desync that lazy SwiftUI lists suffer
-  after a scroll (click row 3, song 5 plays) and keeps real trackpad scroll
-  fully functional.
-- **Display stays awake while playing**: IOKit power assertions hold the
-  display open for the duration of playback and are released on pause/stop, so
-  an idle machine can still sleep normally when nothing plays (movie-style
-  behavior; the screen-saver idle clock is kept reset while a track plays).
-- **25-band VFD spectrum visualizer**: 2048-sample periodic-Hann real-signal FFT
-  (real input → natural-order output), folded into 25 log-spaced bands from
-  20 Hz to 20 kHz. Drawn as vintage VFD columns with 10 segment dividers per
-  column and a glow pass.
-- **Gravity Peak mode**: columns snap instantly to raw FFT; peak blocks track the
-  maximum, hold for configurable Hang Time (0–500 ms), then accelerate down at
-  configurable acceleration until they collide and rest on the column.
-- **Settings**: Theme dropdown (Aurora, Amber, Green Phosphor, Plasma Purple,
-  Ruby, Custom with exact `#RRGGBB` hex inputs), Peak Hang Time slider
-  (default 150 ms), Fall Acceleration slider (default 0.8 px/frame²), and Blend
-  Length slider (default 1.2 s).
-
-## Settings & defaults
+## Settings
 
 | Setting | Default | Range |
 |---|---|---|
-| Main Column Color | `#00E5FF` (cyan) | Theme presets or Custom hex |
-| Peak Block Color | `#0B3B8C` (dark blue) | Theme presets or Custom hex |
+| Theme color | Aurora cyan | 6 presets, or a custom hex value |
+| Peak color | Dark blue | 6 presets, or a custom hex value |
 | Peak Hang Time | 150 ms | 0–500 ms |
-| Fall Acceleration | 0.8 px/frame² | 0.1–5.0 |
-| Blend Length | 1.2 s | 0–5 s (crossfade) |
+| Fall Acceleration | 0.8 | 0.1–5.0 |
+| Blend Length | 1.2 s | 0–5 s |
 
-All settings persist via `@AppStorage`.
+You can save a whole combination as a **color pack** and switch between packs from the settings popover. Everything is stored on your Mac and persists between launches.
 
-## Project layout
+## Privacy
+
+Aurora is completely local.
+
+- Your library (titles, artists, durations) is saved in `~/Library/Application Support/com.aurora.player/library.json`.
+- Playlists and settings live in the normal per-app storage macOS gives each program.
+- There is no analytics, no cloud sync, and no network access of any kind.
+
+## Troubleshooting
+
+- **"macOS can't open Aurora"** — that is the first-launch trust prompt, not a real problem. Right-click the app, choose **Open**, then **Open** again (see Getting Aurora above). Do it once and it is remembered.
+- **"My music folder will not open"** — if macOS blocks the Music folder for privacy, use the **Import** panel to point straight at your files or folders.
+- **"No sound"** — check your Mac's system volume and that the right output device is selected. Aurora plays through whatever the system uses.
+
+## For developers
+
+The app is a single Swift package. The layout:
 
 ```
 Sources/Aurora/
-  AuroraApp.swift            @main entry, commands + shortcuts
-  AppModel.swift             Shared state: playback + library + settings + spectrum
-  PlaybackEngine.swift       AVAudioEngine, two crossfade channels (per-channel mixers)
-  Spectrum.swift             vDSP_fft_zrop pipeline, 25 bands + gravity-peak physics
-  Library.swift              ~/Music scan, probe tags/duration, playlist persistence
-  Settings.swift             Persisted theme + physics defaults (AppStorage)
-  SettingsPopover.swift      Theme, hang time, acceleration, blend length UI
-  VisualizerView.swift       TimelineView + Canvas VFD rendering (60 Hz physics clock)
+  AuroraApp.swift            @main entry, commands, and the space-bar shortcut
+  AppModel.swift             The orchestrator: wires the subsystems together
+  QueueManager.swift         Play-queue + transport (queue, position, shuffle,
+                             repeat/blend, advance, next/previous)
+  PlaybackEngine.swift       AVAudioEngine: two crossfade channels, per-channel mixers
+  Spectrum.swift             vDSP FFT pipeline: 25 bands + gravity-peak physics
+  Library.swift              ~/Music scan, tag/duration probe, playlist persistence
+  Settings.swift             Persisted theme + physics defaults
+  SettingsPopover.swift      Settings UI (theme, hang time, acceleration, blend)
+  VisualizerView.swift       TimelineView + Canvas VFD rendering
   TransportStrip.swift       Now-playing + transport controls + scrubber
-  Models.swift               Song / Playlist / RepeatMode
-  Sidebar.swift              Sources, playlists, SongListView, SongRow (display-only)
-  SongTable.swift            NSTableView song list: row container = input target,
-                             pooled SwiftUI rows, scroll + context menu + geometry
-  DisplaySleepGuard.swift    IOKit assertions: display awake while playing
-  GeoReporter.swift          Debug-only frame reporters (AURORA_DEBUG)
-build.sh                     Build + bundle repackaging (debug/release)
-aurora-dev.sh                Debug runner with AURORA_IMPORT/AURORA_DEBUG hooks
-tools/fft_test.swift         Differential test: vDSP vs hand-rolled FFT (magnitudes)
-tools/make_icon.swift        Generates 10 iconutil PNGs from CoreGraphics drawings
-tools/quicktest.sh           One-call unattended UI regression suite (sine tones)
-tools/aurora_*.swift         Dev probe helpers quicktest uses (click/scroll/key/…)
+  Models.swift               Song / Playlist / RepeatMode types
+  Sidebar.swift              Sources, playlists, and the song list display
+  SongTable.swift            AppKit NSTableView song list (SwiftUI rows, fast scroll)
+  DisplaySleepGuard.swift    IOKit assertions: keep the display awake while playing
+  GeoReporter.swift          Debug-only frame/geometry reporters
+
+build.sh                     Build + bundle repackaging (debug or release)
+aurora-dev.sh                Debug runner that injects the environment hooks
+tools/                       Development helpers (quicktest, FFT check, icon gen)
+Resources/                   App icon and bundle metadata
 ```
 
-## Quick test (unattended UI regression)
+### Development tooling
 
-```bash
-./tools/quicktest.sh
-```
+- `./tools/quicktest.sh` runs an unattended UI regression suite: it builds a throwaway library of 24 sine tones, launches the app in a fixed window, and drives it with synthesized events (row taps, scroll, right-click menu, mid-blend seek, next/previous, space-pause, the sleep guard, rescan, settings, color packs, playlists), plus visual captures. It snapshots and restores your real defaults and quits the test instance when done. Note that it plays audio and wakes the display, so you will hear and see it.
+- `swiftc -O tools/fft_test.swift -o /tmp/fft_test && /tmp/fft_test` cross-checks the hand-rolled FFT against vDSP on a known tone and deterministic noise.
 
-Builds a throwaway 24-song library of short sine tones, launches the app with a
-deterministic window frame, and exercises the UI with synthesized events —
-single-click row play, scroll + what-you-see-is-what-you-click, right-click
-menu, mid-blend seek, next/previous, space pause with frozen clock, the
-display-sleep guard, refresh rescan, settings popover, color pack, playlist
-creation — plus visual captures for review. It snapshots and restores the
-app's defaults and saved window state, and quits the test instance at the end.
+Most development hooks are off by default and turn on with `AURORA_DEBUG=1`. `aurora-dev.sh` layers a few more around the built binary for local smoke tests.
 
-## Verification (vDSP pipeline)
+### Roadmap
 
-`tools/fft_test.swift` compares the app's hand-rolled Cooley–Tukey FFT against
-vDSP (`vDSP_fft_sp_forward` and `vDSP_fft_zrop`) on a 1000 Hz sine @ 48 kHz and
-deterministic noise:
+A few things I still want to do: a proper unit-test suite (which needs splitting the audio and spectrum engines into testable pieces), merging playlists into the library file, and replacing a couple of deprecated macOS 13 APIs with their newer counterparts. If one of these bugs you, an issue is welcome.
 
-```bash
-swiftc -O tools/fft_test.swift -o /tmp/fft_test && /tmp/fft_test
-```
+## License
 
-Expected: 1000 Hz tone peaks at natural bin 42/43 (N = 2048, 48 kHz) with
-near-zero max|Δ magnitude — confirming the natural-order layout and that
-`vDSP_fft_zrop` is used correctly (slot 0 = DC + Nyquist packaged; slot k holds
-X[k], with `mags[0]` re-derived as DC alone).
+Aurora is released under the [MIT License](LICENSE). Use it, modify it, distribute it.
 
-## Environment hooks
+---
 
-- **AURORA_IMPORT** (space-separated paths) — imports those files and
-  auto-plays the first on launch. Used by `aurora-dev.sh` for smoke testing:
-  ```bash
-  AURORA_IMPORT="/path/to/song.mp3 /another/path.mp3" ./aurora-dev.sh
-  ```
-- **AURORA_DEBUG** — enables the in-app debug log (the log above is the quiet
-  per-push line); combined with **AURORA_DEBUG_FILE** it writes to that path
-  instead of the console. The log is the regression oracle for the UI probes:
-  row taps (`trigger=tableclick idx=N`), right-click menus, and 1 Hz row
-  geometry reports for the song list.
-- **AURORA_DATA_DIR** — relocate the app's data directory (library/playlist
-  JSON + defaults are unaffected; used by the quick test to run against a
-  throwaway library).
-- **AURORA_WINDOW** (`x,y,w,h`) — launch the main window at an exact screen
-  frame, for deterministic automated UI runs.
-- **AURORA_MUSIC_ROOT** — scan this folder instead of `~/Music` on launch.
-- **AURORA_SCROLL_TO** — scroll the song list so the given 0-based row is at
-  the top (dev/oracle helper; the row geometry reporter confirms the result).
-- **AURORA_POP_CONTROL** (`1`) — open the settings popover on launch.
-
-## ~/Music access (TCC)
-
-On first launch macOS will prompt for permission to read `~/Music`. If the
-prompt is denied or the folder is inaccessible, the app offers an import panel
-instead (files/folders of `.mp3` files), which persists imported paths across
-launches without modifying the originals.
+Built for the love of it. Open an issue if something is off, or just to say hi.
