@@ -9,7 +9,7 @@ import Foundation
 // scroll wheel events at a screen point (negative lineDelta = scroll down).
 let a = CommandLine.arguments
 guard a.count >= 4, let x = Double(a[1]), let y = Double(a[2]), let dy = Int32(a[3]) else { exit(1) }
-let n = (a.count >= 5 ? Int(a[4]) : 6) ?? 6
+let n = max(1, (a.count >= 5 ? Int(a[4]) : 6) ?? 6)
 let pt = CGPoint(x: x, y: y)
 for _ in 0..<n {
     let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0)

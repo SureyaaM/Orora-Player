@@ -191,11 +191,13 @@ if [ -z "$WIN" ]; then
   exit 1
 fi
 read -r _ X Y _ _ _ <<< "$WIN"
-# Fast-fail sanity: if the forced frame didn't stick, every click below is
-# offset and the run is meaningless — better to die in 30 s than at 8 min.
+# Fast-fail sanity: clicks derive their origin from the window's ACTUAL
+# position (see the ox/oy defaults), so a small clamp offset is harmless.
+# Only abort if the window is wildly off the forced frame, which means we
+# grabbed the wrong window (a stray user instance) or a bad read.
 WO=$(echo "$WIN" | sed -n 's/.* x=\([0-9.]*\) y=\([0-9.]*\).*/\1 \2/p')
-if [ "$WO" != "627 138" ]; then
-  bad "window at ${WO:-?}, expected forced 627 138 — geometry unreliable, aborting"
+if ! echo "$WO" | awk '{dx=$1-627; if(dx<0)dx=-dx; dy=$2-138; if(dy<0)dy=-dy; if(dx<=60 && dy<=60) exit 0; exit 1}'; then
+  bad "window at ${WO:-?}, expected ~627,138 (forced 627,138) — geometry unreliable, aborting"
   exit 1
 fi
 X=${X#x=}; Y=${Y#y=}
