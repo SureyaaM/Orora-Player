@@ -10,6 +10,11 @@ final class AppModel: ObservableObject {
     let settings = VisualizerSettings()
     let spectrum = SpectrumAnalyzer()
     let displayGuard = DisplaySleepGuard()
+    /// The play queue + transport navigation (advance/next/previous, shuffle,
+    /// repeat/blend decisions). Composed in (see init); the UI observes AppModel
+    /// and the queue's state is forwarded from here, so every view keeps talking
+    /// to a single `app` object.
+    let queueManager: QueueManager
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -21,18 +26,27 @@ final class AppModel: ObservableObject {
     /// field at launch (without user intent) — we must not treat that as
     /// "the user is typing" when the space bar lands.
     @Published var searchFieldFocused = false
+    // The queue state lives in the composed QueueManager; these forwards let the
+    // rest of the app (and the UI) keep reading a single `app` object. The
+    // QueueManager's objectWillChange is forwarded up to AppModel (see init), so
+    // the UI re-renders whenever the queue changes.
     /// Currently playing song (nil = idle).
-    @Published var currentSong: Song?
+    var currentSong: Song? { queueManager.currentSong }
     /// Songs the user is queued through right now (library scan or a playlist).
-    @Published var queue: [Song] = []
+    var queue: [Song] {
+        get { queueManager.queue }
+        set { queueManager.queue = newValue }
+    }
     /// Position in the queue.
-    @Published var queueIndex: Int = 0
+    var queueIndex: Int {
+        get { queueManager.queueIndex }
+        set { queueManager.queueIndex = newValue }
+    }
     /// Shuffled order of queue indices (used when shuffle is on).
-    @Published var shuffleOrder: [Int] = []
-
-    /// True when a blend handoff has just fired (prevents the 0.1 s timer from
-    /// immediately re-arming after play() resets it at the top).
-    private var blendArmed = false
+    var shuffleOrder: [Int] {
+        get { queueManager.shuffleOrder }
+        set { queueManager.shuffleOrder = newValue }
+    }
 
     enum SourceKind: Hashable {
         case library, recent
@@ -48,7 +62,7 @@ final class AppModel: ObservableObject {
             guard event.keyCode == 49 else { return event }   // 49 = space
             let fr = NSApp.keyWindow?.firstResponder
             let intent = self?.searchFieldFocused ?? false
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+            if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog("AURORA space-key: keyWindow=\(NSApp.keyWindow != nil) firstResponder=\(fr.map { String(describing: type(of: $0)) } ?? "nil") intent=\(intent)")
             }
             // Exempt only when the user INTENTIONALLY focused the search
@@ -63,7 +77,18 @@ final class AppModel: ObservableObject {
     }
 
     init() {
+        // Compose the queue first (it needs the subsystems, all initialized above),
+        // so the object is fully formed before any closure captures `self`.
+        self.queueManager = QueueManager(engine: engine, library: library, settings: settings)
         installSpaceKeyMonitor()
+        // The UI observes AppModel, not the QueueManager — forward the queue's
+        // change signal up so SwiftUI re-renders whenever the queue changes.
+        queueManager.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        // Every play (a click or an auto-advance) releases the search field's
+        // focus so the Space key controls playback again (Spotify behavior).
+        queueManager.onPlay = { [weak self] in self?.searchFieldFocused = false }
         // The spectrum must tap the engine's main-mixer; attach it once both exist.
         engine.attachSpectrum(spectrum)
 
@@ -80,7 +105,7 @@ final class AppModel: ObservableObject {
         engine.onTrackFinished = { [weak self] in
             guard let self else { return }
             if self.settings.repeatMode == .one {
-                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil { SpectrumAnalyzer.debugLog("AURORA trigger=repeat-one") }
+                if ProcessInfo.processInfo.isDebugHooked { SpectrumAnalyzer.debugLog("AURORA trigger=repeat-one") }
                 if let song = self.currentSong { self.play(song: song) }
                 return
             }
@@ -89,14 +114,14 @@ final class AppModel: ObservableObject {
 
         // Refresh UI clock + drive spectrum physics.
         var diagTick = 0
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA init: isMainThread=" + (Thread.isMainThread ? "1" : "0"))
         }
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.engine.refreshTime()
             self?.checkBlendHandoff()
             self?.objectWillChange.send()
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil, let self {
+            if ProcessInfo.processInfo.isDebugHooked, let self {
                 diagTick += 1
                 if diagTick % 10 == 0 {
                     SpectrumAnalyzer.debugLog("AURORA diag: " + self.engine.diagString())
@@ -117,7 +142,7 @@ final class AppModel: ObservableObject {
         // actually FINISHED and found nothing (a fixed-delay timer raced the scan and
         // popped a modal dialog over healthy launches). Never when the dev hook
         // already imported files.
-        let devImport = ProcessInfo.processInfo.environment["AURORA_IMPORT"]
+        let devImport = ProcessInfo.processInfo.devEnv("AURORA_IMPORT")
         // NO scan at launch: load the SAVED library list (a JSON file — zero
         // folder access, so no Music/Apple-Music permission prompts until the
         // user hits Refresh or adds a folder in Settings). A truly empty
@@ -128,11 +153,11 @@ final class AppModel: ObservableObject {
             // Let the window come up before the modal panel.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self, self.library.songs.isEmpty else { return }
-                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                if ProcessInfo.processInfo.isDebugHooked {
                     SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
                 }
                 self.openPanel { urls in
-                    if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                    if ProcessInfo.processInfo.isDebugHooked {
                         SpectrumAnalyzer.debugLog(String(format: "AURORA panel: user chose %d items", urls.count))
                     }
                     self.importURLs(urls)
@@ -166,7 +191,7 @@ final class AppModel: ObservableObject {
         // and dumps the whole displayed list afterwards — a mis-play shows up
         // here if the model data flow is at fault, and NOT if it is the
         // AppKit hit-test layer (which this hook bypasses).
-        if let test = ProcessInfo.processInfo.environment["AURORA_CLICK_TEST"], !test.isEmpty {
+        if let test = ProcessInfo.processInfo.devEnv("AURORA_CLICK_TEST"), !test.isEmpty {
             let interval = ProcessInfo.processInfo.environment["AURORA_CLICK_INTERVAL"].flatMap { Double($0) } ?? 2.0
             Task { @MainActor in
                 func displayedList() -> [Song] {
@@ -247,8 +272,7 @@ final class AppModel: ObservableObject {
     func importURLs(_ urls: [URL]) {
         for url0 in urls {
             let url = url0.resolvingSymlinksInPath()   // canonical dedupe paths
-            let tags = LibraryModel.probeTags(url)
-            let dur = LibraryModel.probeDuration(url)
+            let (dur, tags) = LibraryModel.probe(url)   // one load: duration + tags
             var s = Song(id: library.stableID(for: url), url: url, title: tags.0, artist: tags.1, album: tags.2, duration: dur)
             s.isImported = true
             library.addSong(s)
@@ -280,218 +304,55 @@ final class AppModel: ObservableObject {
     }
 
     func select(source: SourceKind) {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA trigger=select " + String(describing: source) + " current=" + (currentSong?.title ?? "nil"))
         }
         selectedSource = source
-        let songs = sourceSongs
-        queue = songs
-        if let current = currentSong, let i = songs.firstIndex(where: { $0.id == current.id }) {
-            queueIndex = i
-        } else {
-            queueIndex = 0
-        }
-        rebuildShuffle()
+        queueManager.reloadQueue(sourceSongs)
     }
 
     /// Re-derive the queue after the library array has been replaced (a scan
-    /// finished). CONSERVATIVE: song ids are stable per file, so
-    ///   • current song still present + same song SET → adopt the fresh
-    ///     instance, but keep the existing queue and index untouched (a scan
-    ///     must never shuffle the queue out from under a click/advance),
-    ///   • song SET changed (files added/removed) → rebuild, re-index to the
-    ///     current song,
-    ///   • current song vanished (file deleted) → keep the old queue; the
-    ///     track keeps playing undisturbed.
+    /// finished). CONSERVATIVE — the re-derivation rules (adopt the fresh
+    /// instance, rebuild only when the song SET changed, keep the queue when the
+    /// current song vanished) live in the QueueManager.
     func resyncQueue() {
-        let songs = sourceSongs
-        if let current = currentSong {
-            if let i = songs.firstIndex(where: { $0.id == current.id }) {
-                currentSong = songs[i]
-                let sameSet = queue.count == songs.count &&
-                    Set(queue.map { $0.id }) == Set(songs.map { $0.id })
-                if !sameSet {
-                    queue = songs
-                    queueIndex = i
-                }
-            } else if !queue.isEmpty {
-                // Vanished from the source — leave the queue alone.
-            }
-        }
-        if queue.isEmpty || currentSong == nil {
-            queue = songs
-            queueIndex = 0
-        }
-        rebuildShuffle()
+        queueManager.resync(sourceSongs)
         objectWillChange.send()
     }
 
-    // MARK: Navigation
+    // MARK: Navigation (forwarded to the QueueManager)
 
-    private func rebuildShuffle() {
-        if settings.shuffle && !queue.isEmpty {
-            var order = Array(0..<queue.count)
-            if let cur = currentSong, let i = order.firstIndex(where: { queue[$0].id == cur.id }) {
-                let first = order.remove(at: i)
-                order.shuffle()
-                order.insert(first, at: 0)
-            } else {
-                order.shuffle()
-            }
-            shuffleOrder = order
-        } else {
-            shuffleOrder = Array(0..<queue.count)
-        }
-    }
+    var currentPosition: Int { queueManager.currentPosition }
 
-    var currentPosition: Int {
-        if settings.shuffle, let cur = currentSong,
-           let i = queue.firstIndex(where: { $0.id == cur.id }),
-           let s = shuffleOrder.firstIndex(of: i) {
-            return s
-        }
-        return queueIndex
-    }
+    func songAt(_ position: Int) -> Song? { queueManager.songAt(position) }
 
-    func songAt(_ position: Int) -> Song? {
-        guard !queue.isEmpty else { return nil }
-        let pos = settings.shuffle && !shuffleOrder.isEmpty
-            ? shuffleOrder[((position % shuffleOrder.count) + shuffleOrder.count) % shuffleOrder.count]
-            : ((position % queue.count) + queue.count) % queue.count
-        return queue[pos]
-    }
-
-    /// Called when the ACTIVE channel's data has fully played. NOTE: the engine
-    /// only routes the active channel's end events here (a crossfaded-out old
-    /// channel is a no-op), so a blend handoff can never cause a double advance —
-    /// do not add a blendArmed guard here.
-    func advance() {
-        if !queue.isEmpty, let song = currentSong, let next = resolveNext(after: song) {
-            if let i = queue.firstIndex(where: { $0.id == next.id }) { queueIndex = i }
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA advance %@ -> %@", song.title, next.title))
-            }
-            play(song: next)
-        } else {
-            if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-                SpectrumAnalyzer.debugLog("AURORA advance: queue exhausted, stopping")
-            }
-            currentSong = nil
-            engine.clearPlayback()   // stops nodes, clears time/duration/isPlaying
-            engine.setVolume(1)
-        }
-    }
-
-    /// The track that should follow `song` under the current repeat mode (nil = queue exhausted).
-    private func resolveNext(after song: Song) -> Song? {
-        if settings.repeatMode == .one { return song }
-        let next = currentPosition + 1
-        if next < queue.count { return songAt(next) }
-        return settings.repeatMode == .all ? songAt(0) : nil
-    }
+    /// Called when the ACTIVE channel's data has fully played (the repeat-one
+    /// case is handled above, in the track-end wiring).
+    func advance() { queueManager.advance() }
 
     /// If blend is on and the current track is about to end, start a crossfade
     /// into the next track now (this is what eliminates the silent gap).
-    private func checkBlendHandoff() {
-        guard settings.blend, engine.isPlaying, !blendArmed,
-              engine.duration > 0, let song = currentSong else { return }
-        let remaining = engine.duration - engine.currentTime
-        guard remaining > 0, remaining <= settings.blendSecs + 0.2 else { return }
-        guard let next = resolveNext(after: song) else { return }
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog("AURORA trigger=blend -> " + next.title)
-        }
-        play(song: next, fade: min(settings.blendSecs, max(0.1, remaining)))
-        blendArmed = true   // play() resets the flag; re-assert it
-    }
+    private func checkBlendHandoff() { queueManager.checkBlendHandoff() }
 
-    func seek(to t: Double) {
-        engine.seek(to: t)
-        blendArmed = false
-    }
+    func seek(to t: Double) { queueManager.seek(to: t) }
 
-    func play(song: Song, fade: Double? = nil) {
-        // Unfocus the search field so the space bar toggles playback, not
-        // the search box (Spotify behavior).
-        searchFieldFocused = false
-        library.recordPlayed(song)
-        currentSong = song
-        blendArmed = false
-        if let i = queue.firstIndex(where: { $0.id == song.id }) { queueIndex = i }
-        let f = fade ?? 0
-        // Explicit user picks (fade == nil) hard-cut to the new track — the
-        // Spotify behavior. Crossfades happen only on auto-advance, which
-        // passes an explicit fade. A crossfade on every click left the old
-        // song ringing out under the new one (reads as "playing another song").
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog(String(format: "AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex))
-        }
-        engine.play(url: song.url, fade: f)
-    }
+    /// Play `song`, crossfading over `fade` when given (the search-field
+    /// unfocus happens inside the QueueManager via its `onPlay` callback).
+    func play(song: Song, fade: Double? = nil) { queueManager.play(song: song, fade: fade) }
 
-    func playAll() {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog("AURORA trigger=playall")
-        }
-        let songs = sourceSongs   // the current list, respecting any search filter
-        guard !songs.isEmpty else { return }
-        queue = songs
-        queueIndex = 0
-        rebuildShuffle()
-        if let first = songs.first { play(song: first) }
-    }
+    /// Start the whole list from the top (the "Play" button).
+    func playAll() { queueManager.playAll(sourceSongs) }
 
-    func playNext() {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog("AURORA trigger=next")
-        }
-        // Spotify behavior: at the END of the queue the next button does
-        // nothing (repeat off) — songAt() modulo-wraps, so without this
-        // guard the button silently restarted the queue at song 1 (the
-        // "next skips several songs" W4-2 report).
-        if currentPosition + 1 >= queue.count && settings.repeatMode != .all { return }
-        if let s = songAt(currentPosition + 1) {
-            queueIndex = (queueIndex + 1) % max(1, queue.count)
-            play(song: s)
-        }
-    }
+    func playNext() { queueManager.playNext() }
 
-    func playPrevious() {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog("AURORA trigger=prev")
-        }
-        if engine.currentTime > 3 {
-            seek(to: 0)
-            return
-        }
-        let p = currentPosition - 1
-        // Spotify behavior: at the START of the queue, previous restarts the
-        // first song (never wraps to the end) unless repeating all.
-        if p < 0 && settings.repeatMode != .all {
-            seek(to: 0)
-            return
-        }
-        if let s = songAt(p < 0 ? max(0, queue.count - 1) : p) {
-            queueIndex = (queueIndex - 1 + queue.count) % max(1, queue.count)
-            play(song: s)
-        }
-    }
+    func playPrevious() { queueManager.playPrevious() }
 
-    func togglePlayPause() {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
-            SpectrumAnalyzer.debugLog("AURORA trigger=togglepp current=" + (currentSong?.title ?? "nil") + " playing=" + (engine.isPlaying ? "1" : "0"))
-        }
-        if currentSong != nil {
-            if engine.isPlaying { engine.pause() } else { engine.resume() }
-        } else {
-            if let first = songAt(0) { play(song: first) }
-        }
-    }
+    func togglePlayPause() { queueManager.togglePlayPause() }
 
     // MARK: Playlists (stored as references — original files never copied)
 
     func createPlaylist(_ name: String = "New Playlist") {
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA trigger=createplaylist (prompt already returned)")
         }
         library.addPlaylist(Playlist(name: name))

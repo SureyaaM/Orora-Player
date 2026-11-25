@@ -28,7 +28,7 @@ final class LibraryModel: ObservableObject {
     }
 
     var allRoots: [URL] {
-        if let override = ProcessInfo.processInfo.environment["AURORA_MUSIC_ROOT"] {
+        if let override = ProcessInfo.processInfo.devEnv("AURORA_MUSIC_ROOT") {
             return [URL(fileURLWithPath: override).resolvingSymlinksInPath()]
         }
         return musicRootPaths.map { Self.resolveRoot($0) }
@@ -59,7 +59,7 @@ final class LibraryModel: ObservableObject {
     static func dataDir() -> URL {
         let fm = FileManager.default
         let base: URL
-        if let override = ProcessInfo.processInfo.environment["AURORA_DATA_DIR"] {
+        if let override = ProcessInfo.processInfo.devEnv("AURORA_DATA_DIR") {
             base = URL(fileURLWithPath: override)
         } else {
             base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -85,8 +85,18 @@ final class LibraryModel: ObservableObject {
     /// is what reconciles them with the folders.
     func loadLibrary() {
         let url = Self.dataDir().appendingPathComponent("library.json")
-        guard let data = try? Data(contentsOf: url),
-              let list = try? JSONDecoder().decode([LibraryDTO].self, from: data) else { return }
+        guard let data = try? Data(contentsOf: url) else {
+            if ProcessInfo.processInfo.isDebugHooked {
+                SpectrumAnalyzer.debugLog("AURORA loadLibrary: no library.json (first launch) at \(url.path)")
+            }
+            return
+        }
+        guard let list = try? JSONDecoder().decode([LibraryDTO].self, from: data) else {
+            if ProcessInfo.processInfo.isDebugHooked {
+                SpectrumAnalyzer.debugLog("AURORA loadLibrary: decode failed (\(data.count) bytes) — starting empty")
+            }
+            return
+        }
         var loaded: [Song] = []
         for d in list {
             let u = URL(fileURLWithPath: d.path).resolvingSymlinksInPath()
@@ -98,7 +108,7 @@ final class LibraryModel: ObservableObject {
         }
         Self.sortSongs(&loaded)
         songs = loaded
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA loadLibrary count=\(loaded.count)")
         }
     }
@@ -111,8 +121,15 @@ final class LibraryModel: ObservableObject {
         }
         guard let data = try? JSONEncoder().encode(dtos) else { return }
         let url = Self.dataDir().appendingPathComponent("library.json")
-        try? data.write(to: url, options: .atomic)
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            if ProcessInfo.processInfo.isDebugHooked {
+                SpectrumAnalyzer.debugLog("AURORA saveLibrary: write failed: \(error.localizedDescription)")
+            }
+            return
+        }
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog("AURORA saveLibrary count=\(dtos.count)")
         }
     }
@@ -227,12 +244,15 @@ final class LibraryModel: ObservableObject {
     /// now-playing highlight, queue position, or playlist references.
     private static let songIDKey = "songIDs.v1"
     private var idMap: [String: String]?
+    private let idLock = NSLock()
 
     /// UUID for a file path: the persisted one, or a freshly minted (and
     /// persisted) one. Safe to call repeatedly — the map is cached and the
     /// defaults are written at most once per batch.
     func stableID(for url: URL) -> UUID {
         let path = url.path
+        idLock.lock()
+        defer { idLock.unlock() }
         if idMap == nil {
             idMap = (UserDefaults.standard.dictionary(forKey: Self.songIDKey) as? [String: String]) ?? [:]
         }
@@ -245,7 +265,24 @@ final class LibraryModel: ObservableObject {
 
     /// Refresh the id cache (call before a batch, e.g. a scan).
     func primeIDCache() {
+        idLock.lock()
+        defer { idLock.unlock() }
         idMap = (UserDefaults.standard.dictionary(forKey: Self.songIDKey) as? [String: String]) ?? [:]
+    }
+
+    /// Drop stable-ID entries whose path no longer maps to a current song.
+    /// Called after a scan: without it the map grows forever, because renamed,
+    /// moved, or deleted files leave orphan path→UUID entries in UserDefaults.
+    func pruneIDCache(toPaths paths: Set<String>) {
+        idLock.lock()
+        defer { idLock.unlock() }
+        guard var m = idMap else { return }
+        let before = m.count
+        for path in m.keys where !paths.contains(path) { m[path] = nil }
+        if m.count != before {
+            UserDefaults.standard.set(m, forKey: Self.songIDKey)
+            idMap = m
+        }
     }
 
     // MARK: Imported songs persistence (legacy defaults key; the library
@@ -329,7 +366,7 @@ final class LibraryModel: ObservableObject {
                 }
             }
         }
-        if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+        if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog(String(
                 format: "AURORA scan: found=%d rootsOK=%d/%d preScan=%d",
                 found.count, scannedRoots.count, allRoots.count, songs.count))
@@ -357,6 +394,7 @@ final class LibraryModel: ObservableObject {
             result[i].isImported = true
         }
         Self.sortSongs(&result)
+        pruneIDCache(toPaths: Set(result.map { $0.url.path }))
         return result
     }
 
@@ -374,7 +412,7 @@ final class LibraryModel: ObservableObject {
                 model.scanning = false
                 model.objectWillChange.send()
                 model.saveLibrary()
-                if ProcessInfo.processInfo.environment["AURORA_DEBUG"] != nil {
+                if ProcessInfo.processInfo.isDebugHooked {
                     let first = result.isEmpty ? "" : " first=\(result.first!.title)"
                     SpectrumAnalyzer.debugLog(String(format: "AURORA scan finished count=%d%@", result.count, first))
                 }
@@ -399,38 +437,19 @@ final class LibraryModel: ObservableObject {
         let asset = AVURLAsset(url: url)
         let d = asset.duration.seconds
         let dur = d.isFinite && d >= 0 ? d : nil
+        return (dur, readTags(asset, url: url))
+    }
+
+    /// Title/artist/album from an already-loaded asset, so every probe path
+    /// shares one metadata read. Match on the raw commonKey values — the Swift
+    /// spellings were renamed across SDKs, but the raw values are stable.
+    private static func readTags(_ asset: AVAsset, url: URL) -> (String, String, String) {
         let fallback = url.deletingPathExtension().lastPathComponent
             .replacingOccurrences(of: "^\\d{1,3}\\s+", with: "", options: .regularExpression)
         var title = fallback
         var artist = "Unknown Artist"
         var album = "Unknown Album"
-        // Match on rawValue strings — the commonKey Swift spellings were renamed
-        // across SDKs, but the raw values are stable.
         for item in asset.metadata {
-            let key = item.commonKey?.rawValue ?? ""
-            let val = item.stringValue ?? ""
-            switch key {
-            case "title":  if !val.isEmpty { title = val }
-            case "artist": if !val.isEmpty { artist = val }
-            case "album":  if !val.isEmpty { album = val }
-            default: break
-            }
-        }
-        return (dur, (title, artist, album))
-    }
-
-    static func probeDuration(_ url: URL) -> Double? {
-        let s = AVURLAsset(url: url).duration.seconds
-        return s.isFinite && s >= 0 ? s : nil
-    }
-
-    static func probeTags(_ url: URL) -> (String, String, String) {
-        let fallback = url.deletingPathExtension().lastPathComponent
-            .replacingOccurrences(of: "^\\d{1,3}\\s+", with: "", options: .regularExpression)
-        var title = fallback
-        var artist = "Unknown Artist"
-        var album = "Unknown Album"
-        for item in AVURLAsset(url: url).metadata {
             let key = item.commonKey?.rawValue ?? ""
             let val = item.stringValue ?? ""
             switch key {
