@@ -6,6 +6,9 @@ import Combine
 /// back these with a @StateObject box instead).
 final class UIBox: ObservableObject {
     @Published var sidebarVisible = true
+    /// Animated amount (0 = closed, 1 = open) the mini panel icon shows —
+    /// driven by the same withAnimation tick as sidebarVisible.
+    @Published var sidebarK: Double = 1
     @Published var showSettings = false
     @Published var window: NSWindow?
 }
@@ -74,9 +77,13 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { ui.sidebarVisible.toggle() }
+                    let next = !ui.sidebarVisible
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        ui.sidebarVisible = next
+                        ui.sidebarK = next ? 1 : 0
+                    }
                 } label: {
-                    Image(systemName: "sidebar.left")
+                    MiniSidebarIcon(k: ui.sidebarK, accent: app.settings.accent)
                 }
                 .help("Toggle sidebar")
             }
@@ -114,5 +121,36 @@ struct ContentView: View {
                 .help("Refresh: re-scan the music folders in Settings")
             }
         }
+    }
+}
+
+/// Miniature of the actual side-pane layout — a window outline with a left
+/// stripe that grows (open) or collapses away (closed), animated via `k`.
+/// Makes the toggle button show exactly what the pane looks like rather than a
+/// static glyph.
+struct MiniSidebarIcon: View {
+    let k: Double                     // 1 = open, 0 = closed (animated)
+    var accent: Color = .accentColor
+
+    var body: some View {
+        Canvas { ctx, size in
+            // Window outline.
+            let r = 2.5
+            var bg = Path()
+            bg.addRoundedRect(in: CGRect(x: 0, y: 0, width: size.width, height: size.height),
+                              cornerSize: CGSize(width: r, height: r))
+            ctx.stroke(bg, with: .color(Color.primary.opacity(0.85)), lineWidth: 1.2)
+            // Left stripe — the side pane itself, at the real ~1:5 ratio
+            // (the window is a 240pt pane in a ~1100pt layout) — grows
+            // and collapses with `k`.
+            let w = max(0, (size.width - 4) * k / 5)
+            if w > 0.5 {
+                var stripe = Path()
+                stripe.addRoundedRect(in: CGRect(x: 1, y: 1, width: w - 2, height: size.height - 2),
+                                      cornerSize: CGSize(width: r * 0.7, height: r * 0.7))
+                ctx.fill(stripe, with: .color(accent.opacity(0.9)))
+            }
+        }
+        .frame(width: 22, height: 17)
     }
 }

@@ -77,6 +77,8 @@ struct VisualizerView: View {
                 local.lastTick = nil
             }
         }
+        // Clicking anywhere on the spectrum pane toggles play/pause.
+        .onTapGesture { app.togglePlayPause() }
     }
 
     /// Segment geometry, derived from the canvas size. Shared by the playing

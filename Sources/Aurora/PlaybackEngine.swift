@@ -47,14 +47,30 @@ final class Channel {
         return max(0, t)
     }
 
-    /// Call right before `player.pause()` — freeze the position.
-    func notePaused() { posBase = time }
-    /// Call right before `player.play()` — restart the clock.
-    func noteResumed() { clockRef = CACurrentMediaTime() }
+    /// Call right before `player.pause()` — freeze the position and mark the
+    /// segment as interrupted (a completion fired by this pause must not be
+    /// treated as a natural EOF).
+    func notePaused() { posBase = time; interruptedSinceSchedule = true }
+    /// Call right before `player.play()` — restart the clock and clear the
+    /// interruption flag (the segment is playing again, not stopped by intent).
+    func noteResumed() { clockRef = CACurrentMediaTime(); interruptedSinceSchedule = false }
+    /// Call when a hard stop tears down playback without rescheduling (queue
+    /// exhausted). A completion fired from this stop is an intentional end, not
+    /// a natural EOF — reject it downstream.
+    func noteHardStop() { interruptedSinceSchedule = true }
 
     /// True once the currently-scheduled segment's data has fully played back.
     /// Lets the engine tell a natural track end from a channel being reloaded.
     private(set) var dataEnded = false
+
+    /// Set when a user action (pause/hard stop) interrupts playback since the last
+    /// schedule. AVAudioPlayerNode's completion callback is documented to fire on
+    /// "file completely played OR player stopped", and Apple notes it can fire
+    /// prematurely / spuriously — a completion that arrives while we interrupted
+    /// playback (or far from the end of the file) must NOT be treated as a natural
+    /// EOF. Reset by every schedule()/noteResumed(); set by notePaused() and
+    /// noteHardStop(). Main thread only (all callers are on main).
+    private var interruptedSinceSchedule = false
 
     /// Bumped on every (re)schedule. `player.stop()` may fire a completion for
     /// the superseded segment; that callback captures the OLD id and is rejected.
@@ -87,12 +103,49 @@ final class Channel {
 
     deinit { rampTimer?.invalidate() }
 
-    /// The scheduled segment's data has fully played back. Main thread.
+    private var currentSegmentID: Int {
+        segmentLock.lock(); defer { segmentLock.unlock() }
+        return segmentID
+    }
+
+    /// Tolerance (seconds) for "near EOF" — generous enough to cover render lag,
+    /// tight enough that a completion fired seconds into the track is rejected.
+    private func endTolerance(_ duration: Double) -> Double { max(1.0, min(5.0, duration * 0.05)) }
+
+    private func fileDuration() -> Double? {
+        guard let file, file.processingFormat.sampleRate > 0 else { return nil }
+        let d = Double(file.length) / file.processingFormat.sampleRate
+        return d > 0 ? d : nil
+    }
+
+    private func debugLogReject(reason: String, position: Double, duration: Double?) {
+        if ProcessInfo.processInfo.isDebugHooked {
+            SpectrumAnalyzer.debugLog(String(format: "AURORA endSegment REJECTED (%@ pos=%.2f dur=%.1f playing=%@)",
+                              reason, position, duration ?? -1, player.isPlaying ? "yes" : "no"))
+        }
+    }
+
+    /// The scheduled segment's data has fully played back — but only accept it
+    /// when it really looks like a natural EOF (no user interruption since the
+    /// schedule, and position close to the end of the file). Otherwise log and
+    /// leave everything playing: AVAudioPlayerNode can deliver this completion
+    /// early/spuriously (Apple docs / issue #6209), and treating that as a real
+    /// EOF would phantom-advance the queue mid-track. Main thread only.
     private func endSegment() {
         // Idempotent: AVFoundation can deliver the completion more than once
         // for the same segment (a double-fire would advance the queue twice
         // and "skip" a song at random).
         guard !dataEnded else { return }
+        let duration = fileDuration()
+        if interruptedSinceSchedule {
+            debugLogReject(reason: "interrupted since schedule (pause/hard stop)", position: time, duration: duration)
+            return
+        }
+        guard let dur = duration else { return }   // no file to compare against — leave playing
+        if time < max(0, dur - endTolerance(dur)) {
+            debugLogReject(reason: "far from EOF (position sanity)", position: time, duration: dur)
+            return
+        }
         cancelRamp()
         dataEnded = true
         // Bump the id FIRST so a completion fired by the stop() below is seen
@@ -106,6 +159,23 @@ final class Channel {
         onFinished?()
     }
 
+    /// Watchdog for natural EOF — called from the engine's position-refresh tick.
+    /// Catches a genuine track end even if AVAudioPlayerNode never re-delivers its
+    /// completion after an early/spurious callback was rejected, so the queue always
+    /// advances at natural EOF by wall clock too (never mid-track).
+    func naturalEndIfReached() {
+        guard !dataEnded, let file else { return }
+        if interruptedSinceSchedule { return }   // user-interrupted: not a natural EOF
+        let duration = Double(file.length) / file.processingFormat.sampleRate
+        guard duration > 0 else { return }
+        guard time >= max(0, duration - endTolerance(duration)) else { return }
+        cancelRamp()
+        dataEnded = true
+        nextSegmentID()   // stale completions rejected (same as endSegment)
+        player.stop()
+        onFinished?()
+    }
+
     /// Schedule `file` from `seconds`; start playback when `autoplay`.
     private func schedule(_ file: AVAudioFile, from seconds: Double, autoplay: Bool = true) {
         sampleRate = file.processingFormat.sampleRate
@@ -113,11 +183,16 @@ final class Channel {
         let remaining = AVAudioFrameCount(max(0, file.length - start))
         cancelRamp()
         dataEnded = false
+        interruptedSinceSchedule = false   // fresh segment — any prior interruption is stale
         let id = nextSegmentID()
         player.stop()   // may fire a completion for the old segment → stale, rejected
         player.scheduleSegment(file, startingFrame: start, frameCount: remaining,
-                               at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self, self.isCurrentSegment(id) else { return }   // stale callback
+                               at: nil, completionCallbackType: .dataPlayedBack) { [weak self] status in
+            guard let self else { return }
+            if ProcessInfo.processInfo.isDebugHooked {
+                SpectrumAnalyzer.debugLog(String(format: "AURORA seg done id=%d cur=%d status=%@ playing=%@", id, self.currentSegmentID, String(describing: status), self.player.isPlaying ? "yes" : "no"))
+            }
+            guard self.isCurrentSegment(id) else { return }   // stale callback
             DispatchQueue.main.async { self.endSegment() }
         }
         posBase = seconds
@@ -243,7 +318,13 @@ final class PlaybackEngine: ObservableObject {
     /// channel's wall clock starts at 0:00 on every play, so the readout
     /// always tracks the song the user is looking at.
     func refreshTime() {
-        if isPlaying, let a = active, a.file != nil { currentTime = a.time }
+        if isPlaying, let a = active, a.file != nil {
+            currentTime = a.time
+            // Natural-EOF watchdog (wall clock) — belt-and-braces next to the flaky
+            // completion callback; it can only fire near the end of the file and never
+            // while paused/interrupted, so it cannot phantom-advance mid-track.
+            a.naturalEndIfReached()
+        }
         objectWillChange.send()
     }
 
@@ -345,6 +426,9 @@ final class PlaybackEngine: ObservableObject {
     /// broken afterwards.)
     func clearPlayback() {
         for ch in [channelA, channelB] {
+            // Hard stop is an intentional end — any completion fired from this stop
+            // must be rejected downstream (same guard as pause).
+            ch.noteHardStop()
             if ch.player.isPlaying { ch.player.stop() }
         }
         currentTime = 0

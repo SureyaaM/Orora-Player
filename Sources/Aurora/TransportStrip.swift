@@ -37,15 +37,10 @@ struct TransportStrip: View {
                             .foregroundStyle(Color(hex: "#8A94A8"))
                             .lineLimit(1)
                     }
-                    Spacer(minLength: 8)
-                    if !app.queue.isEmpty, app.currentSong != nil {
-                        // Queue position, Spotify-style: "5/215" = 5th of 215.
-                        Text("\(app.queueIndex + 1)/\(app.queue.count)")
-                            .font(.caption2).monospacedDigit()
-                            .foregroundStyle(Color(hex: "#5A6478"))
-                    }
                 }
-                .frame(minWidth: 120, idealWidth: 240, maxWidth: 340, alignment: .leading)
+                // Fill the row — let the title stretch right until the transport
+                // buttons appear (the outer spacer keeps it pinned left).
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer(minLength: 8)
 
@@ -53,7 +48,7 @@ struct TransportStrip: View {
                 HStack(spacing: 16) {
                     Toggle("", isOn: Binding(
                         get: { app.settings.shuffle },
-                        set: { _ in app.settings.shuffle.toggle() }
+                        set: { _ in app.toggleShuffle() }
                     ))
                     .labelsHidden()
                     .toggleStyle(SpotifyShuffleStyle(accent: accent))
@@ -99,6 +94,16 @@ struct TransportStrip: View {
                     .foregroundStyle(app.settings.repeatMode == .off ? Color(hex: "#5A6478") : accent)
                     .help(app.settings.repeatMode.label)
                 }
+            }
+
+            // Transient error line (e.g. a corrupt track) — small red note under
+            // the now-playing/buttons row; auto-clears after ~5 s in QueueManager.
+            if let msg = app.errorMessage {
+                Text(msg)
+                    .font(.caption2)
+                    .foregroundStyle(Color(hex: "#E5484D"))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             // Scrubber row — the time readouts follow the pointer while
@@ -190,25 +195,41 @@ final class TurntableState: ObservableObject {
     }
 
     /// Run the swap sequence (cancels whatever is mid-flight — a fast skip
-    /// never shows two records or a ghost arm).
+    /// never shows two records or a ghost arm). Every move happens in TWO
+    /// steps with an intermediate frame — the old one-shot animations read as
+    /// three jumps (full / half / full); the two-step motion reads as
+    /// continuous travel. Total ~1.4 s — the song keeps playing underneath.
     func swap() {
         seq?.cancel()
         phase = .needleUp
         seq = Task { @MainActor in
-            withAnimation(.easeOut(duration: 0.25)) { needle = 1 }
-            try? await Task.sleep(nanoseconds: 260_000_000)
+            phase = .needleUp
+            withAnimation(.easeOut(duration: 0.13)) { needle = 0.55 }
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.13)) { needle = 1 }
+            try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled else { return }
             phase = .out
-            withAnimation(.easeIn(duration: 0.3)) { slide = -1 }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            withAnimation(.easeInOut(duration: 0.15)) { slide = -0.55 }
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.16)) { slide = -1 }
+            try? await Task.sleep(nanoseconds: 170_000_000)
             guard !Task.isCancelled else { return }
             phase = .inPlace
-            slide = 1                            // jump while off the deck
-            withAnimation(.easeOut(duration: 0.3)) { slide = 0 }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            slide = 1                            // jump unseen, record off the deck
+            withAnimation(.easeOut(duration: 0.16)) { slide = 0.45 }
+            try? await Task.sleep(nanoseconds: 170_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.16)) { slide = 0 }
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
             phase = .settling
-            withAnimation(.easeInOut(duration: 0.25)) { needle = 0 }
+            withAnimation(.easeInOut(duration: 0.13)) { needle = 0.45 }
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.15)) { needle = 0 }
         }
     }
 
@@ -250,8 +271,19 @@ struct TurntableCanvas: View {
     }
 
     private func draw(ctx: inout GraphicsContext, size: CGSize) {
-        let cx: CGFloat = 20, cy: CGFloat = 28, R: CGFloat = 17
-        let rx = cx + 20 * CGFloat(state.slide)
+        // Proportions of a real square deck: platter in the left/main
+        // portion (even spacing on the left, top and bottom), tonearm pivot
+        // in the upper-right corner with its swing along the right edge.
+        let cx: CGFloat = 24, cy: CGFloat = 26, R: CGFloat = 15
+        let slideDist = cx + R                       // record fully clears the left edge at -1
+        let rx = cx + slideDist * CGFloat(state.slide)
+
+        // Platter ring — fixed to the deck (not to the sliding record), so
+        // during a song change it reads as an actual plinth the record is set into.
+        var plat = Path()
+        plat.addEllipse(in: CGRect(x: cx - R - 3, y: cy - R - 3, width: (R + 3) * 2, height: (R + 3) * 2))
+        ctx.fill(plat, with: .color(Color(hex: "#241B11")))
+        ctx.stroke(plat, with: .color(Color(hex: "#6B4E2C").opacity(0.55)), lineWidth: 1)
 
         // Record — a visible step above the deck (and the window black) so the
         // disc reads as a disc, plus a faint rim and groove rings.
@@ -280,16 +312,13 @@ struct TurntableCanvas: View {
         hole.addEllipse(in: CGRect(x: rx - 1.2, y: cy - 1.2, width: 2.4, height: 2.4))
         ctx.fill(hole, with: .color(.white.opacity(0.6)))
 
-        // Tonearm: pivot upper-right. ON (needle=0): tip at (17.8,16.3) —
-        // r≈11.9 from the record center = mid-groove, clear of the label.
-        // PARKED (needle=1): tip at (42.5,38.8) — r≈25, PAST the record's
-        // rim (R=17) and outside its right edge, so the lift is unmistakable:
-        // the arm visibly swings down and off the vinyl when a track changes,
-        // then back onto the groove when it plays. (The old park kept the tip
-        // at r≈16 — just inside the rim — so it read as "still on the record".)
-        let piv = CGPoint(x: 48, y: 8)
-        let armLen: CGFloat = 31.4
-        let theta = (165.0 - 70.0 * state.needle) * .pi / 180
+        // Tonearm: pivot in the upper-right corner. ON (needle=0): tip on the
+        // record at r≈10 from its center (mid-groove, clear of the label).
+        // PARKED (needle=1): tip swung down along the right edge, past the
+        // record's rim and outside its right edge — an unmistakable lift.
+        let piv = CGPoint(x: 48, y: 7)
+        let armLen: CGFloat = 21.0
+        let theta = (143.0 - 48.0 * state.needle) * .pi / 180
         let tip = CGPoint(x: piv.x + CGFloat(cos(theta)) * armLen, y: piv.y + CGFloat(sin(theta)) * armLen)
         var arm = Path()
         arm.move(to: piv); arm.addLine(to: tip)
@@ -313,14 +342,27 @@ struct TurntableView: View {
     var body: some View {
         TurntableCanvas(state: state, accent: app.settings.accent)
             .frame(width: 52, height: 52)
+            // The base itself — a muted wood/walnut finish (not the panel black)
+            // so it reads as a record-player plinth sitting on the transport row.
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color(hex: "#14161C"))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(hex: "#23262C"), lineWidth: 1))
+                    .fill(LinearGradient(colors: [Color(hex: "#46321F"), Color(hex: "#2B1E12")],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    // brushed varnish highlight along the top edge
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.clear],
+                                                startPoint: .top, endPoint: .center))
+                    )
+                    // subtle edge line so the plinth stands off the panel
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(hex: "#5E452A"), lineWidth: 1))
             )
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .onAppear { state.spinning = app.engine.isPlaying }
-            .onChange(of: app.engine.isPlaying) { state.spinning = $0 }
+            .onChange(of: app.engine.isPlaying) { playing in
+                state.spinning = playing
+                if playing { state.lastSpin = nil }   // fresh dt baseline on resume
+            }
             .onChange(of: app.currentSong?.id) { newID in
                 if newID == nil { state.rest() }
                 else if app.currentSong != nil { state.swap() }
@@ -329,21 +371,14 @@ struct TurntableView: View {
     }
 }
 
-/// Spotify-style square toggle button (symbol is parameterized so shuffle and
-/// blend can use distinct glyphs).
+/// Plain toggle symbol — same look as the repeat button. No box, no fill —
+/// only the glyph changes color on (Spotify-style).
 struct SpotifyShuffleStyle: ToggleStyle {
     var accent: Color = .accentColor
-    var symbol: String = "shuffle"
-    var symbolOn: String? = nil
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
-            Image(systemName: configuration.isOn ? (symbolOn ?? symbol) : symbol)
+            Image(systemName: "shuffle")
                 .font(.system(size: 15))
-                .frame(width: 30, height: 30)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(configuration.isOn ? accent.opacity(0.18) : Color(hex: "#1A1D22"))
-                )
                 .foregroundStyle(configuration.isOn ? accent : Color(hex: "#5A6478"))
         }
         .buttonStyle(.plain)

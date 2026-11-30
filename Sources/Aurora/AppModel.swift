@@ -47,6 +47,11 @@ final class AppModel: ObservableObject {
         get { queueManager.shuffleOrder }
         set { queueManager.shuffleOrder = newValue }
     }
+    /// Transient error surfaced to the UI (e.g. a track that failed to read).
+    var errorMessage: String? {
+        get { queueManager.errorMessage }
+        set { queueManager.errorMessage = newValue }
+    }
 
     enum SourceKind: Hashable {
         case library, recent
@@ -348,6 +353,9 @@ final class AppModel: ObservableObject {
     func playPrevious() { queueManager.playPrevious() }
 
     func togglePlayPause() { queueManager.togglePlayPause() }
+
+    /// Flip shuffle and rebuild the order immediately (keeping the current song first).
+    func toggleShuffle() { queueManager.toggleShuffle() }
 
     // MARK: Playlists (stored as references — original files never copied)
 

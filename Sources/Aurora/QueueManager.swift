@@ -12,6 +12,7 @@
 // import panel); this is where the queue itself lives.
 import Foundation
 import Combine
+import AVFoundation
 
 final class QueueManager: ObservableObject {
     let engine: PlaybackEngine
@@ -26,6 +27,11 @@ final class QueueManager: ObservableObject {
     @Published var queueIndex: Int = 0
     /// Shuffled order of queue indices (used when shuffle is on).
     @Published var shuffleOrder: [Int] = []
+    /// Transient error surfaced to the UI (e.g. a track that failed to read).
+    @Published var errorMessage: String?
+    /// Token for auto-clearing the error after a few seconds; each failure gets
+    /// its own token so an older timer can't wipe a newer message.
+    private var errorToken = UUID()
 
     /// True when a blend handoff has just fired (prevents the 0.1 s timer from
     /// immediately re-arming after play() resets it at the top).
@@ -86,6 +92,13 @@ final class QueueManager: ObservableObject {
         rebuildShuffle()
     }
 
+    /// Flip shuffle and rebuild the order immediately — keeping the current
+    /// song at position 0 (rebuildShuffle already does this when turning it ON).
+    func toggleShuffle() {
+        settings.shuffle = !settings.shuffle
+        rebuildShuffle()
+    }
+
     // MARK: Navigation
 
     private func rebuildShuffle() {
@@ -128,7 +141,8 @@ final class QueueManager: ObservableObject {
     /// cause a double advance — do not add a blendArmed guard here.
     func advance() {
         if !queue.isEmpty, let song = currentSong, let next = resolveNext(after: song) {
-            if let i = queue.firstIndex(where: { $0.id == next.id }) { queueIndex = i }
+            // queueIndex is set inside play() once the track validates — don't
+            // advance it here (an unreadable track must leave all state untouched).
             if ProcessInfo.processInfo.isDebugHooked {
                 SpectrumAnalyzer.debugLog(String(format: "AURORA advance %@ -> %@", song.title, next.title))
             }
@@ -171,9 +185,37 @@ final class QueueManager: ObservableObject {
         blendArmed = false
     }
 
+    /// Show a transient error in the UI; clears itself after ~5 s (or earlier
+    /// when the next successful play calls clearErrorMessage()).
+    private func setErrorMessage(_ msg: String) {
+        let token = UUID()
+        errorToken = token
+        errorMessage = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.errorToken == token else { return }
+            self.errorMessage = nil
+        }
+    }
+
+    /// Clear any pending error immediately (called on a successful play).
+    private func clearErrorMessage() {
+        errorToken = UUID()   // invalidate any scheduled auto-clear
+        if errorMessage != nil { errorMessage = nil }
+    }
+
     /// Play `song`, crossfading over `fade` when given. Records the play in the
     /// recently-played list and moves the queue index to it.
     func play(song: Song, fade: Double? = nil) {
+        // Validate readability BEFORE touching any state (currentSong, the
+        // recently-played list, queueIndex) — a corrupt/unreadable file must
+        // leave the old track and all bookkeeping untouched.
+        guard (try? AVAudioFile(forReading: song.url)) != nil else {
+            let msg = "Couldn't read '\(song.title)' — file is unreadable"
+            SpectrumAnalyzer.debugLog("Aurora: could not read \(song.url.path) (rejected in play())")
+            setErrorMessage(msg)
+            return
+        }
+        clearErrorMessage()
         onPlay?()   // AppModel: release the search field's focus (Spotify)
         library.recordPlayed(song)
         currentSong = song
@@ -211,8 +253,7 @@ final class QueueManager: ObservableObject {
         // several songs" W4-2 report).
         if currentPosition + 1 >= queue.count && settings.repeatMode != .all { return }
         if let s = songAt(currentPosition + 1) {
-            queueIndex = (queueIndex + 1) % max(1, queue.count)
-            play(song: s)
+            play(song: s)   // queueIndex is set inside play() once the track validates
         }
     }
 
@@ -232,8 +273,7 @@ final class QueueManager: ObservableObject {
             return
         }
         if let s = songAt(p < 0 ? max(0, queue.count - 1) : p) {
-            queueIndex = (queueIndex - 1 + queue.count) % max(1, queue.count)
-            play(song: s)
+            play(song: s)   // queueIndex is set inside play() once the track validates
         }
     }
 
