@@ -132,7 +132,9 @@ final class SpectrumAnalyzer {
     private let dBRange: Float = 60           // 0 dB → full, −60 dB → 0
     /// Release time constant (seconds): bands decay toward their new value with
     /// τ = releaseTau, independent of buffer size → consistent snappy release.
-    private let releaseTau: Double = 0.09
+    // VX555-inspired: slower, longer exponential falloff (~150–600 ms band
+    // smoothing) instead of a snappier release.
+    private let releaseTau: Double = 0.18
 
     init() {
         window = Self.periodicHann(winSize)
@@ -282,7 +284,10 @@ final class SpectrumAnalyzer {
             }
             let lin = max(maxMag / norm, 1e-3)
             let dB = 20 * log10(lin)
-            var v = Float(1 + dB / dBRange)
+            // VX555-inspired: after the dB mapping, apply a gentle gamma ease
+            // (pow < 1 lifts the quiet-band region upward) — strictly still a
+            // dB log mapping, just smoother to read with few bands.
+            var v = powf(max(0, 1 + dB / dBRange), 0.8)
             v = max(0, min(1, v))
             if v > bands[b] {
                 bands[b] = v                                    // instant attack

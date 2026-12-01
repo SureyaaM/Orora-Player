@@ -228,7 +228,7 @@ struct SettingsPopover: View {
             Button("Reset to defaults") {
                 s.theme = "aurora"; s.accentHex = "#00E5FF"
                 s.mainHex = "#00E5FF"; s.peakHex = "#0B3B8C"
-                s.hangMs = 150; s.accel = 0.8; s.blendSecs = 1.2; s.blend = false
+                s.hangMs = 250; s.accel = 0.55; s.blendSecs = 1.2; s.blend = false
                 if let d = UserDefaults.standard.data(forKey: "colorPacks.v1") {
                     let list = (try? JSONDecoder().decode([VisualizerSettings.Pack].self, from: d)) ?? []
                     if let data = try? JSONEncoder().encode(list) {

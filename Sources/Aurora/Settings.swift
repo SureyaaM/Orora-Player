@@ -13,8 +13,8 @@ final class VisualizerSettings: ObservableObject {
     @AppStorage("accentHex") var accentHex: String = "#00E5FF"   // used when theme == "custom"
     @AppStorage("mainHex") var mainHex: String = "#00E5FF"       // visualization bars
     @AppStorage("peakHex") var peakHex: String = "#0B3B8C"       // visualization peak caps
-    @AppStorage("hangMs") var hangMs: Double = 150        // 0…500 ms
-    @AppStorage("accel") var accel: Double = 0.8          // points/frame², default 0.8
+    @AppStorage("hangMs") var hangMs: Double = 250        // 0…500 ms
+    @AppStorage("accel") var accel: Double = 0.55         // points/frame², default (Sony-inspired)
     @AppStorage("shuffle") var shuffle: Bool = false
     @AppStorage("blend") var blend: Bool = false        // crossfade auto-advance (off by default)
     @AppStorage("blendSecs") var blendSecs: Double = 1.2

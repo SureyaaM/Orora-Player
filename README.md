@@ -59,8 +59,8 @@ The visualizer has three knobs in Settings, and honestly they are the fun part t
 
 | Knob | Default | What it does |
 |---|---|---|
-| Peak Hang Time | 150 ms | how long a peak holds before it starts to fall |
-| Fall Acceleration | 0.8 | how quickly the falling peaks drop |
+| Peak Hang Time | 250 ms | how long a peak holds before it starts to fall |
+| Fall Acceleration | 0.55 | how quickly the falling peaks drop |
 | Blend Length | 1.2 s | how long the crossfade between two songs lasts |
 
 You can pick the theme and peak colors from six presets or a custom hex value, and save a whole combination as a **color pack** so you can flip between looks. Everything stays on your Mac.
