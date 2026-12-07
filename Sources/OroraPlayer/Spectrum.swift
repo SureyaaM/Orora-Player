@@ -68,13 +68,13 @@ final class SpectrumAnalyzer {
     }
 
     private let lock = NSLock()
-    private let analysisQueue = DispatchQueue(label: "aurora.spectrum.analysis", qos: .userInitiated)
+    private let analysisQueue = DispatchQueue(label: "orora.spectrum.analysis", qos: .userInitiated)
 
-    // AURORA_DEBUG logging. `NSLog` content is privacy-redacted in the unified
-    // log for GUI-launched apps, so AURORA_DEBUG_FILE additionally mirrors to
+    // ORORA_DEBUG logging. `NSLog` content is privacy-redacted in the unified
+    // log for GUI-launched apps, so ORORA_DEBUG_FILE additionally mirrors to
     // a plain file (works for both direct-exec and `open` launches).
-    private static let logQueue = DispatchQueue(label: "aurora.debug.log")
-    private static let logFile = ProcessInfo.processInfo.environment["AURORA_DEBUG_FILE"]
+    private static let logQueue = DispatchQueue(label: "orora.debug.log")
+    private static let logFile = ProcessInfo.processInfo.environment["ORORA_DEBUG_FILE"]
 
     static func debugLog(_ msg: String) {
         guard ProcessInfo.processInfo.isDebugHooked else { return }
@@ -199,7 +199,7 @@ final class SpectrumAnalyzer {
             if ProcessInfo.processInfo.isDebugHooked {
                 var peak: Float = 0
                 for k in 0..<frames { if abs(mono[k]) > peak { peak = abs(mono[k]) } }
-                Self.debugLog(String(format: "AURORA tap peak=%.4f rate=%.0f", peak, buffer.format.sampleRate))
+                Self.debugLog(String(format: "ORORA tap peak=%.4f rate=%.0f", peak, buffer.format.sampleRate))
             }
             // The delivered buffer always carries a valid rate (post-resample),
             // so this is the reliable source of truth for the band mapping.
@@ -252,7 +252,7 @@ final class SpectrumAnalyzer {
         if ProcessInfo.processInfo.isDebugHooked {
             let mn = bands.min() ?? 0, mx = bands.max() ?? 0
             let distinct = Set(bands.map { Int(($0 * 1000).rounded()) }).count
-            Self.debugLog(String(format: "AURORA push rate=%.1f frames=%d hist=%d hops=%d bands min=%.3f max=%.3f distinct=%d",
+            Self.debugLog(String(format: "ORORA push rate=%.1f frames=%d hist=%d hops=%d bands min=%.3f max=%.3f distinct=%d",
                                   rate, mono.count, history.count, hops, mn, mx, distinct))
         }
     }

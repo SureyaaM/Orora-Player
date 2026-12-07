@@ -144,12 +144,12 @@ final class QueueManager: ObservableObject {
             // queueIndex is set inside play() once the track validates — don't
             // advance it here (an unreadable track must leave all state untouched).
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA advance %@ -> %@", song.title, next.title))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA advance %@ -> %@", song.title, next.title))
             }
             play(song: next)
         } else {
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog("AURORA advance: queue exhausted, stopping")
+                SpectrumAnalyzer.debugLog("ORORA advance: queue exhausted, stopping")
             }
             currentSong = nil
             engine.clearPlayback()   // stops nodes, clears time/duration/isPlaying
@@ -174,7 +174,7 @@ final class QueueManager: ObservableObject {
         guard remaining > 0, remaining <= settings.blendSecs + 0.2 else { return }
         guard let next = resolveNext(after: song) else { return }
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=blend -> " + next.title)
+            SpectrumAnalyzer.debugLog("ORORA trigger=blend -> " + next.title)
         }
         play(song: next, fade: min(settings.blendSecs, max(0.1, remaining)))
         blendArmed = true   // play() resets the flag; re-assert it
@@ -211,7 +211,7 @@ final class QueueManager: ObservableObject {
         // leave the old track and all bookkeeping untouched.
         guard (try? AVAudioFile(forReading: song.url)) != nil else {
             let msg = "Couldn't read '\(song.title)' — file is unreadable"
-            SpectrumAnalyzer.debugLog("Aurora: could not read \(song.url.path) (rejected in play())")
+            SpectrumAnalyzer.debugLog("Orora: could not read \(song.url.path) (rejected in play())")
             setErrorMessage(msg)
             return
         }
@@ -227,14 +227,14 @@ final class QueueManager: ObservableObject {
         // explicit fade. A crossfade on every click left the old song ringing
         // out under the new one (reads as "playing another song").
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog(String(format: "AURORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex))
+            SpectrumAnalyzer.debugLog(String(format: "ORORA play title=%@ queue=%d idx=%d", song.title, queue.count, queueIndex))
         }
         engine.play(url: song.url, fade: f)
     }
 
     func playAll(_ songs: [Song]) {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=playall")
+            SpectrumAnalyzer.debugLog("ORORA trigger=playall")
         }
         guard !songs.isEmpty else { return }
         queue = songs
@@ -245,7 +245,7 @@ final class QueueManager: ObservableObject {
 
     func playNext() {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=next")
+            SpectrumAnalyzer.debugLog("ORORA trigger=next")
         }
         // Spotify behavior: at the END of the queue the next button does
         // nothing (repeat off) — songAt() modulo-wraps, so without this guard
@@ -259,7 +259,7 @@ final class QueueManager: ObservableObject {
 
     func playPrevious() {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=prev")
+            SpectrumAnalyzer.debugLog("ORORA trigger=prev")
         }
         if engine.currentTime > 3 {
             seek(to: 0)
@@ -279,7 +279,7 @@ final class QueueManager: ObservableObject {
 
     func togglePlayPause() {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=togglepp current=" + (currentSong?.title ?? "nil") + " playing=" + (engine.isPlaying ? "1" : "0"))
+            SpectrumAnalyzer.debugLog("ORORA trigger=togglepp current=" + (currentSong?.title ?? "nil") + " playing=" + (engine.isPlaying ? "1" : "0"))
         }
         if currentSong != nil {
             if engine.isPlaying { engine.pause() } else { engine.resume() }

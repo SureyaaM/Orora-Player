@@ -10,13 +10,13 @@ xcuserdata/
 
 # Compiled dev-probe helpers (the .swift sources in tools/ are tracked;
 # these binaries are rebuilt by quicktest.sh as needed)
-tools/.aurora_click
-tools/.aurora_winid
-tools/.aurora_scroll
-tools/.aurora_rclick
-tools/.aurora_front
-tools/.aurora_key
+tools/.orora_click
+tools/.orora_winid
+tools/.orora_scroll
+tools/.orora_rclick
+tools/.orora_front
+tools/.orora_key
 
 # Note: your real library (song paths, playlists, settings) is never in this
-# repo. It lives in ~/Library/Application Support/com.aurora.player/ and in
+# repo. It lives in ~/Library/Application Support/com.orora.player/ and in
 # macOS UserDefaults, so it is per-user by design.

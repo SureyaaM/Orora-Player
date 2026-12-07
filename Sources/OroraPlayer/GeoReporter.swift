@@ -9,12 +9,12 @@ import AppKit
 ///
 /// This app uses a hidden title bar, so the SwiftUI content view fills the
 /// whole window and the `.global` origin coincides with the CGWindow bounds
-/// top-left corner (what the `aurora_winid` helper reports).
+/// top-left corner (what the `orora_winid` helper reports).
 ///
 /// The window is state-restored shortly after launch (a late resize), and the
 /// layout reflows with it — so the frame is also re-reported on a 2 s clock
-/// (`report` is a no-op unless AURORA_DEBUG is set). Tests read the LATEST
-/// `AURORA geom <name>` line, which always reflects the current layout, no
+/// (`report` is a no-op unless ORORA_DEBUG is set). Tests read the LATEST
+/// `ORORA geom <name>` line, which always reflects the current layout, no
 /// matter how the window was restored.
 struct GeoReporter: View {
     let name: String
@@ -42,7 +42,7 @@ struct GeoReporter: View {
         guard ProcessInfo.processInfo.isDebugHooked else { return }
         let f = g.frame(in: .global)
         SpectrumAnalyzer.debugLog(String(
-            format: "AURORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
+            format: "ORORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
             name, f.minX, f.minY, f.width, f.height))
     }
 }
@@ -102,7 +102,7 @@ struct ScreenGeo: View {
         // origin is added (NSWindow frames are bottom-left origin, y up).
         let winTop = screenH - w.frame.maxY
         SpectrumAnalyzer.debugLog(String(
-            format: "AURORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
+            format: "ORORA geom %@ x=%.1f y=%.1f w=%.1f h=%.1f",
             name, w.frame.minX + f.minX,
                   winTop + f.minY,
                   f.width, f.height))

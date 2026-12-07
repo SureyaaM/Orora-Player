@@ -9,7 +9,7 @@ import Foundation
 ///   • peak   → visualizer peak-cap color
 /// The window background is ALWAYS deep black (OLED off) — no control, no tint.
 final class VisualizerSettings: ObservableObject {
-    @AppStorage("theme") var theme: String = "aurora"
+    @AppStorage("theme") var theme: String = "orora"
     @AppStorage("accentHex") var accentHex: String = "#00E5FF"   // used when theme == "custom"
     @AppStorage("mainHex") var mainHex: String = "#00E5FF"       // visualization bars
     @AppStorage("peakHex") var peakHex: String = "#0B3B8C"       // visualization peak caps
@@ -27,7 +27,7 @@ final class VisualizerSettings: ObservableObject {
     /// Accent presets — recolor icons/buttons ONLY. `main`/`peak` are never
     /// touched by a preset (they have their own color pickers).
     static let presets: [(id: String, name: String, accent: String)] = [
-        ("aurora", "Aurora (cyan)",   "#00E5FF"),
+        ("orora", "Orora (cyan)",   "#00E5FF"),
         ("amber",  "Amber",           "#FFB300"),
         ("green",  "Green",           "#3CFF6E"),
         ("plasma", "Plasma (violet)", "#C77DFF"),

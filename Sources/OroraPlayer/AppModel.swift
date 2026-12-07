@@ -68,7 +68,7 @@ final class AppModel: ObservableObject {
             let fr = NSApp.keyWindow?.firstResponder
             let intent = self?.searchFieldFocused ?? false
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog("AURORA space-key: keyWindow=\(NSApp.keyWindow != nil) firstResponder=\(fr.map { String(describing: type(of: $0)) } ?? "nil") intent=\(intent)")
+                SpectrumAnalyzer.debugLog("ORORA space-key: keyWindow=\(NSApp.keyWindow != nil) firstResponder=\(fr.map { String(describing: type(of: $0)) } ?? "nil") intent=\(intent)")
             }
             // Exempt only when the user INTENTIONALLY focused the search
             // field; a leftover field editor (auto-assigned at launch) must
@@ -110,7 +110,7 @@ final class AppModel: ObservableObject {
         engine.onTrackFinished = { [weak self] in
             guard let self else { return }
             if self.settings.repeatMode == .one {
-                if ProcessInfo.processInfo.isDebugHooked { SpectrumAnalyzer.debugLog("AURORA trigger=repeat-one") }
+                if ProcessInfo.processInfo.isDebugHooked { SpectrumAnalyzer.debugLog("ORORA trigger=repeat-one") }
                 if let song = self.currentSong { self.play(song: song) }
                 return
             }
@@ -120,7 +120,7 @@ final class AppModel: ObservableObject {
         // Refresh UI clock + drive spectrum physics.
         var diagTick = 0
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA init: isMainThread=" + (Thread.isMainThread ? "1" : "0"))
+            SpectrumAnalyzer.debugLog("ORORA init: isMainThread=" + (Thread.isMainThread ? "1" : "0"))
         }
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.engine.refreshTime()
@@ -129,13 +129,13 @@ final class AppModel: ObservableObject {
             if ProcessInfo.processInfo.isDebugHooked, let self {
                 diagTick += 1
                 if diagTick % 10 == 0 {
-                    SpectrumAnalyzer.debugLog("AURORA diag: " + self.engine.diagString())
+                    SpectrumAnalyzer.debugLog("ORORA diag: " + self.engine.diagString())
                     // One line per second: the transport's truth. Tests use
                     // this to verify the clock (frozen while paused, advanced
                     // while playing) and tests use it to catch phantom
                     // advances (a play line appearing where none was expected).
                     SpectrumAnalyzer.debugLog(String(
-                        format: "AURORA clock t=%.2f dur=%.2f playing=%d song=%@",
+                        format: "ORORA clock t=%.2f dur=%.2f playing=%d song=%@",
                         self.engine.currentTime, self.engine.duration,
                         self.engine.isPlaying ? 1 : 0,
                         self.currentSong?.title ?? "-"))
@@ -147,7 +147,7 @@ final class AppModel: ObservableObject {
         // actually FINISHED and found nothing (a fixed-delay timer raced the scan and
         // popped a modal dialog over healthy launches). Never when the dev hook
         // already imported files.
-        let devImport = ProcessInfo.processInfo.devEnv("AURORA_IMPORT")
+        let devImport = ProcessInfo.processInfo.devEnv("ORORA_IMPORT")
         // NO scan at launch: load the SAVED library list (a JSON file — zero
         // folder access, so no Music/Apple-Music permission prompts until the
         // user hits Refresh or adds a folder in Settings). A truly empty
@@ -159,18 +159,18 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self, self.library.songs.isEmpty else { return }
                 if ProcessInfo.processInfo.isDebugHooked {
-                    SpectrumAnalyzer.debugLog("AURORA panel: opening import panel (library empty)")
+                    SpectrumAnalyzer.debugLog("ORORA panel: opening import panel (library empty)")
                 }
                 self.openPanel { urls in
                     if ProcessInfo.processInfo.isDebugHooked {
-                        SpectrumAnalyzer.debugLog(String(format: "AURORA panel: user chose %d items", urls.count))
+                        SpectrumAnalyzer.debugLog(String(format: "ORORA panel: user chose %d items", urls.count))
                     }
                     self.importURLs(urls)
                 }
             }
         }
 
-        // Dev/verification hook: AURORA_IMPORT="<path>" — one path PER LINE
+        // Dev/verification hook: ORORA_IMPORT="<path>" — one path PER LINE
         // (paths may contain spaces, so lines are the separator). Imports those
         // files and auto-plays the FIRST one (used to validate the full pipeline
         // without the file panel; no effect when unset).
@@ -187,17 +187,17 @@ final class AppModel: ObservableObject {
             }
         }
 
-        // Dev hook (headless click replay): AURORA_CLICK_TEST="4,9,2,4;R;0,4,2"
+        // Dev hook (headless click replay): ORORA_CLICK_TEST="4,9,2,4;R;0,4,2"
         // — numbers are row indices of the CURRENT displayed source; R/L switch
-        // to Recently Played / Library. Each step waits AURORA_CLICK_INTERVAL
+        // to Recently Played / Library. Each step waits ORORA_CLICK_INTERVAL
         // seconds (default 2), ';' waits 12 s (load/transition). Every
         // simulated click logs the song displayed at that row, performs the
         // same model ops the SongTable handler does (queue = list; play(song:))
         // and dumps the whole displayed list afterwards — a mis-play shows up
         // here if the model data flow is at fault, and NOT if it is the
         // AppKit hit-test layer (which this hook bypasses).
-        if let test = ProcessInfo.processInfo.devEnv("AURORA_CLICK_TEST"), !test.isEmpty {
-            let interval = ProcessInfo.processInfo.environment["AURORA_CLICK_INTERVAL"].flatMap { Double($0) } ?? 2.0
+        if let test = ProcessInfo.processInfo.devEnv("ORORA_CLICK_TEST"), !test.isEmpty {
+            let interval = ProcessInfo.processInfo.environment["ORORA_CLICK_INTERVAL"].flatMap { Double($0) } ?? 2.0
             Task { @MainActor in
                 func displayedList() -> [Song] {
                     switch self.selectedSource {
@@ -220,19 +220,19 @@ final class AppModel: ObservableObject {
                         else if let r = Int(t) {
                             let displayed = displayedList()
                             guard displayed.indices.contains(r) else {
-                                SpectrumAnalyzer.debugLog("AURORA testclick OOR row=\(r) count=\(displayed.count)")
+                                SpectrumAnalyzer.debugLog("ORORA testclick OOR row=\(r) count=\(displayed.count)")
                                 continue
                             }
                             let song = displayed[r]
-                            SpectrumAnalyzer.debugLog("AURORA testclick src=\(self.selectedSource == .recent ? "recent" : "lib") row=\(r) shown=\(song.title)")
+                            SpectrumAnalyzer.debugLog("ORORA testclick src=\(self.selectedSource == .recent ? "recent" : "lib") row=\(r) shown=\(song.title)")
                             self.queue = displayed
                             self.play(song: song)
                         }
-                        SpectrumAnalyzer.debugLog("AURORA testmap [\(displayedList().prefix(15).map(\.title).joined(separator: ","))]")
+                        SpectrumAnalyzer.debugLog("ORORA testmap [\(displayedList().prefix(15).map(\.title).joined(separator: ","))]")
                     }
                     try? await Task.sleep(nanoseconds: 12_000_000_000)
                 }
-                SpectrumAnalyzer.debugLog("AURORA clicktest done")
+                SpectrumAnalyzer.debugLog("ORORA clicktest done")
             }
         }
 
@@ -310,7 +310,7 @@ final class AppModel: ObservableObject {
 
     func select(source: SourceKind) {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=select " + String(describing: source) + " current=" + (currentSong?.title ?? "nil"))
+            SpectrumAnalyzer.debugLog("ORORA trigger=select " + String(describing: source) + " current=" + (currentSong?.title ?? "nil"))
         }
         selectedSource = source
         queueManager.reloadQueue(sourceSongs)
@@ -361,7 +361,7 @@ final class AppModel: ObservableObject {
 
     func createPlaylist(_ name: String = "New Playlist") {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA trigger=createplaylist (prompt already returned)")
+            SpectrumAnalyzer.debugLog("ORORA trigger=createplaylist (prompt already returned)")
         }
         library.addPlaylist(Playlist(name: name))
         objectWillChange.send()

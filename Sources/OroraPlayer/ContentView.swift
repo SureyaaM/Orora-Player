@@ -56,16 +56,16 @@ struct ContentView: View {
             // Hard floor on the window size: below this the center column
             // (viz + transport) could overflow and clip the visualizer.
             ui.window?.contentMinSize = NSSize(width: 600, height: 300)
-            // Dev channel (AURORA_DEBUG only): drive the popover via a control
+            // Dev channel (ORORA_DEBUG only): drive the popover via a control
             // file. WHY: while the popover is open, its NSWindow (arrow +
             // shadow hit area) extends over the very settings button that
             // toggles it — a synthesized click on the button lands in the
             // popover's own window and the toggle never fires (observed 3
             // runs running; the show=0 event simply never came). A file
             // command bypasses every window/key race: the harness writes
-            // "open"/"close" (AURORA_POP_CONTROL), this polls it twice a second.
+            // "open"/"close" (ORORA_POP_CONTROL), this polls it twice a second.
             if ProcessInfo.processInfo.isDebugHooked,
-               let ctl = ProcessInfo.processInfo.environment["AURORA_POP_CONTROL"] {
+               let ctl = ProcessInfo.processInfo.environment["ORORA_POP_CONTROL"] {
                 Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
                     let cmd = (try? String(contentsOfFile: ctl, encoding: .utf8))?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -102,7 +102,7 @@ struct ContentView: View {
                 }
                 .onChange(of: ui.showSettings) { on in
                     if ProcessInfo.processInfo.isDebugHooked {
-                        SpectrumAnalyzer.debugLog("AURORA popover show=" + (on ? "1" : "0"))
+                        SpectrumAnalyzer.debugLog("ORORA popover show=" + (on ? "1" : "0"))
                     }
                 }
             }

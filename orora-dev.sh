@@ -9,20 +9,20 @@
 # the smoke run is silent — even though the identical engine topology
 # produces audio in a standalone process. Via `open` everything works.
 #
-# Debug logging: `open` detaches stderr, so mirror the AURORA_DEBUG log
-# lines to a file (the app honors AURORA_DEBUG_FILE):
+# Debug logging: `open` detaches stderr, so mirror the ORORA_DEBUG log
+# lines to a file (the app honors ORORA_DEBUG_FILE):
 #
-#   AURORA_IMPORT=/tmp/tone.mp3 AURORA_DEBUG=1 \
-#   AURORA_DEBUG_FILE=/tmp/aurora.log ./aurora-dev.sh
-#   sleep 15; grep "AURORA" /tmp/aurora.log | head
+#   ORORA_IMPORT=/tmp/tone.mp3 ORORA_DEBUG=1 \
+#   ORORA_DEBUG_FILE=/tmp/orora.log ./orora-dev.sh
+#   sleep 15; grep "ORORA" /tmp/orora.log | head
 #
-# Multiple import files: newline-separated AURORA_IMPORT (first file plays).
+# Multiple import files: newline-separated ORORA_IMPORT (first file plays).
 cd "$(dirname "$0")"
 
 ARGS=()
-for v in AURORA_IMPORT AURORA_DEBUG AURORA_DEBUG_FILE AURORA_MUSIC_ROOT AURORA_WINDOW AURORA_POP_CONTROL; do
+for v in ORORA_IMPORT ORORA_DEBUG ORORA_DEBUG_FILE ORORA_MUSIC_ROOT ORORA_WINDOW ORORA_POP_CONTROL; do
   if [ -n "${!v}" ]; then ARGS+=(--env "$v=${!v}"); fi
 done
 
-open -n -F "${ARGS[@]}" ./build/Aurora.app   # -F: no state restoration (deterministic test window)
-echo "Aurora launched via open (debug file: ${AURORA_DEBUG_FILE:-off})"
+open -n -F "${ARGS[@]}" ./build/"Orora Player.app"   # -F: no state restoration (deterministic test window)
+echo "Orora launched via open (debug file: ${ORORA_DEBUG_FILE:-off})"

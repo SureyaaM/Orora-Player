@@ -26,9 +26,9 @@ final class DisplaySleepGuard {
 
     /// Create the assertions while `active` (playing), release them otherwise.
     func setActive(_ active: Bool) {
-        // Dev/test escape: AURORA_NO_GUARD=1 skips the power assertions so
+        // Dev/test escape: ORORA_NO_GUARD=1 skips the power assertions so
         // scripted runs never wake the display.
-        guard ProcessInfo.processInfo.devEnv("AURORA_NO_GUARD") == nil else { return }
+        guard ProcessInfo.processInfo.devEnv("ORORA_NO_GUARD") == nil else { return }
         if active, !self.active { arm() }
         if !active, self.active { disarm() }
     }
@@ -39,22 +39,22 @@ final class DisplaySleepGuard {
         let result = IOPMAssertionCreateWithName(
             "PreventDisplaySleep" as CFString,
             IOPMAssertionLevel(1),   // kIOPMAssertionOn
-            "Aurora is playing music" as CFString,
+            "Orora is playing music" as CFString,
             &id)
         if result == kIOReturnSuccess {
             idleDisplayID = id
-            SpectrumAnalyzer.debugLog("AURORA display-assertion: PreventDisplaySleep (movie-grade) id=\(id)")
+            SpectrumAnalyzer.debugLog("ORORA display-assertion: PreventDisplaySleep (movie-grade) id=\(id)")
             return
         }
         SpectrumAnalyzer.debugLog(String(
-            format: "AURORA display-assertion: PreventDisplaySleep refused (0x%x) — composing fallback",
+            format: "ORORA display-assertion: PreventDisplaySleep refused (0x%x) — composing fallback",
             UInt32(truncatingIfNeeded: result)))
         // The display stays on while there is user activity…
         var idle: IOPMAssertionID = 0
         let r2 = IOPMAssertionCreateWithName(
             "PreventUserIdleDisplaySleep" as CFString,
             IOPMAssertionLevel(1),
-            "Aurora is playing music" as CFString,
+            "Orora is playing music" as CFString,
             &idle)
         if r2 == kIOReturnSuccess { idleDisplayID = idle }
         // …and user activity is claimed continuously, so the idle timer
@@ -82,17 +82,17 @@ final class DisplaySleepGuard {
         var id: IOPMAssertionID = 0
         let result = IOPMAssertionCreateWithDescription(
             "UserIsActive" as CFString,
-            "Aurora is playing music" as CFString,
+            "Orora is playing music" as CFString,
             nil, nil, nil,
             120,
             kIOPMAssertionTimeoutActionRelease as CFString,
             &id)
         if result == kIOReturnSuccess {
             activityID = id
-            SpectrumAnalyzer.debugLog("AURORA display-assertion: activity re-armed id=\(id)")
+            SpectrumAnalyzer.debugLog("ORORA display-assertion: activity re-armed id=\(id)")
         } else {
             SpectrumAnalyzer.debugLog(String(
-                format: "AURORA display-assertion: activity re-arm failed (0x%x)",
+                format: "ORORA display-assertion: activity re-arm failed (0x%x)",
                 UInt32(truncatingIfNeeded: result)))
         }
     }
@@ -103,7 +103,7 @@ final class DisplaySleepGuard {
         rearmTimer = nil
         if activityID != 0 { IOPMAssertionRelease(activityID); activityID = 0 }
         if idleDisplayID != 0 { IOPMAssertionRelease(idleDisplayID); idleDisplayID = 0 }
-        SpectrumAnalyzer.debugLog("AURORA display-assertion: released")
+        SpectrumAnalyzer.debugLog("ORORA display-assertion: released")
     }
 
     deinit {

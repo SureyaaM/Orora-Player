@@ -2,14 +2,14 @@
 import PackageDescription
 
 let package = Package(
-    name: "Aurora",
+    name: "Orora",
     platforms: [
         .macOS(.v13)
     ],
     targets: [
         .executableTarget(
-            name: "Aurora",
-            path: "Sources/Aurora"
+            name: "Orora",
+            path: "Sources/OroraPlayer"
         )
     ]
 )

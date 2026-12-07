@@ -1,4 +1,4 @@
-// make_icon.swift — generate a macOS iconset (10 PNGs) for Aurora.
+// make_icon.swift — generate a macOS iconset (10 PNGs) for Orora.
 //
 // A self-contained CoreGraphics builder: draws a dark rounded background, 12
 // cyan equaliser bars with a filter-free glow (3 stacked passes), and 4

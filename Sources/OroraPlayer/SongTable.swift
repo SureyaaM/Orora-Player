@@ -150,15 +150,15 @@ extension SongTable {
         /// press, the pointer is over a different row than the one the
         /// user aimed at; the press is a race, not an intent. Apple Music
         /// and Spotify swallow such clicks; so do we (default 0.35 s,
-        /// tunable via AURORA_CLICK_WINDOW).
+        /// tunable via ORORA_CLICK_WINDOW).
         override func mouseDown(with event: NSEvent) {
             guard let owner else { return }
-            let window = ProcessInfo.processInfo.environment["AURORA_CLICK_WINDOW"].flatMap(Double.init) ?? 0.35
+            let window = ProcessInfo.processInfo.environment["ORORA_CLICK_WINDOW"].flatMap(Double.init) ?? 0.35
             let sinceMove = Date().timeIntervalSince(owner.lastMoveAt)
             if sinceMove < window {
                 if ProcessInfo.processInfo.isDebugHooked {
                     SpectrumAnalyzer.debugLog(String(
-                        format: "AURORA trigger=tableclick idx=%d shown=%@ suppressed moved=%.0fms",
+                        format: "ORORA trigger=tableclick idx=%d shown=%@ suppressed moved=%.0fms",
                         rowIndex, owner.shownTitle(at: rowIndex) ?? "?", sinceMove * 1000))
                 }
                 return
@@ -367,7 +367,7 @@ extension SongTable {
                 // the user's perception of what they clicked. The test
                 // harness asserts shown == played; a desync between the two
                 // is exactly the "click plays another song" bug.
-                var line = "AURORA trigger=tableclick idx=\(resolved)"
+                var line = "ORORA trigger=tableclick idx=\(resolved)"
                 if resolved != row { line += " (container row=\(row))" }
                 line += " shown=\(shownTitle(at: row) ?? "?")"
                 line += String(format: " sinceMove=%.0fms", Date().timeIntervalSince(lastMoveAt) * 1000)
@@ -385,7 +385,7 @@ extension SongTable {
             let row = t.selectedRow
             guard row >= 0, row < parent.songs.count else { return }
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tableclick idx=%d", row))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA trigger=tableclick idx=%d", row))
             }
             parent.onPlaySong(parent.songs[row])
         }
@@ -415,7 +415,7 @@ extension SongTable {
                 menu.addItem(item)
             }
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA menu row=%d items=%d", row, menu.numberOfItems))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA menu row=%d items=%d", row, menu.numberOfItems))
             }
             return menu
         }
@@ -438,7 +438,7 @@ extension SongTable {
                   let row = d["row"] as? Int, row < parent.songs.count else { return }
             let song = parent.songs[row]
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tablectx idx=%d", row))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA trigger=tablectx idx=%d", row))
             }
             parent.onPlaySong(song)
         }
@@ -449,7 +449,7 @@ extension SongTable {
                   row < parent.songs.count else { return }
             let song = parent.songs[row]
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA trigger=tablectx idx=%d pl=%@", row, pl))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA trigger=tablectx idx=%d pl=%@", row, pl))
             }
             if let remove = d["remove"] as? Bool, remove {
                 app.removeFromPlaylist(song, playlistID: pl)
@@ -458,7 +458,7 @@ extension SongTable {
             }
         }
 
-        // MARK: Geometry oracle (AURORA_DEBUG)
+        // MARK: Geometry oracle (ORORA_DEBUG)
 
         func scrollViewDidScroll(_ notification: Notification) {
             if ProcessInfo.processInfo.isDebugHooked { geomReport() }
@@ -479,7 +479,7 @@ extension SongTable {
                 // Convert AppKit's bottom-left origin to the top-left space the
                 // scripted tests aim at.
                 SpectrumAnalyzer.debugLog(String(
-                    format: "AURORA geom row%d x=%.1f y=%.1f w=%.1f h=%.1f",
+                    format: "ORORA geom row%d x=%.1f y=%.1f w=%.1f h=%.1f",
                     row, inWindow.minX, winH - inWindow.maxY, inWindow.width, inWindow.height))
             }
         }

@@ -44,7 +44,7 @@ struct HexField: View {
             // The well's color changed underneath (or we committed) → resync.
             .onChange(of: hex) { _ in box.draft = nil }
             // Popover controls need SCREEN coordinates (ScreenGeo) for the
-            // scripted test; a no-op in normal use (no AURORA_DEBUG).
+            // scripted test; a no-op in normal use (no ORORA_DEBUG).
             .background(ScreenGeo("pop-hex\(label)"))
         }
     }
@@ -179,12 +179,12 @@ struct SettingsPopover: View {
 
             Divider().overlay(Color(hex: "#23262C"))
 
-            // ── MUSIC FOLDERS — the ONLY things Aurora scans, and only on
+            // ── MUSIC FOLDERS — the ONLY things Orora scans, and only on
             // Refresh. (There is no hidden built-in folder.)
             VStack(alignment: .leading, spacing: 8) {
                 Text("MUSIC FOLDERS").font(.caption2).foregroundStyle(Color(hex: "#5A6478")).tracking(1.2)
                 if app.library.musicRootPaths.isEmpty {
-                    Text("No folders yet. Add your music folders below — Aurora scans only when you add a folder or hit Refresh.")
+                    Text("No folders yet. Add your music folders below — Orora scans only when you add a folder or hit Refresh.")
                         .font(.caption2).foregroundStyle(Color(hex: "#5A6478"))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -226,7 +226,7 @@ struct SettingsPopover: View {
             Divider().overlay(Color(hex: "#23262C"))
 
             Button("Reset to defaults") {
-                s.theme = "aurora"; s.accentHex = "#00E5FF"
+                s.theme = "orora"; s.accentHex = "#00E5FF"
                 s.mainHex = "#00E5FF"; s.peakHex = "#0B3B8C"
                 s.hangMs = 250; s.accel = 0.55; s.blendSecs = 1.2; s.blend = false
                 if let d = UserDefaults.standard.data(forKey: "colorPacks.v1") {

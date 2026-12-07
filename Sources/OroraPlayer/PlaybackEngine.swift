@@ -120,7 +120,7 @@ final class Channel {
 
     private func debugLogReject(reason: String, position: Double, duration: Double?) {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog(String(format: "AURORA endSegment REJECTED (%@ pos=%.2f dur=%.1f playing=%@)",
+            SpectrumAnalyzer.debugLog(String(format: "ORORA endSegment REJECTED (%@ pos=%.2f dur=%.1f playing=%@)",
                               reason, position, duration ?? -1, player.isPlaying ? "yes" : "no"))
         }
     }
@@ -190,7 +190,7 @@ final class Channel {
                                at: nil, completionCallbackType: .dataPlayedBack) { [weak self] status in
             guard let self else { return }
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA seg done id=%d cur=%d status=%@ playing=%@", id, self.currentSegmentID, String(describing: status), self.player.isPlaying ? "yes" : "no"))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA seg done id=%d cur=%d status=%@ playing=%@", id, self.currentSegmentID, String(describing: status), self.player.isPlaying ? "yes" : "no"))
             }
             guard self.isCurrentSegment(id) else { return }   // stale callback
             DispatchQueue.main.async { self.endSegment() }
@@ -217,7 +217,7 @@ final class Channel {
     func ramp(to target: Float, over secs: Double) {
         cancelRamp()
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog(String(format: "AURORA ramp start target=%.2f over=%.2f isMain=%d cur=%.2f",
+            SpectrumAnalyzer.debugLog(String(format: "ORORA ramp start target=%.2f over=%.2f isMain=%d cur=%.2f",
                                        target, secs, Thread.isMainThread ? 1 : 0, mixer.volume))
         }
         guard secs > 0.01 else { mixer.volume = target; return }
@@ -230,7 +230,7 @@ final class Channel {
             let f = min(1, Double(i) / Double(steps))
             self.mixer.volume = start + (target - start) * Float(f)
             if i == 1, ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog(String(format: "AURORA ramp first step isMain=%d vol=%.3f", Thread.isMainThread ? 1 : 0, self.mixer.volume))
+                SpectrumAnalyzer.debugLog(String(format: "ORORA ramp first step isMain=%d vol=%.3f", Thread.isMainThread ? 1 : 0, self.mixer.volume))
             }
             if f >= 1 { t.invalidate() }
         }
@@ -283,7 +283,7 @@ final class PlaybackEngine: ObservableObject {
         }
 
         do { try engine.start() }
-        catch { SpectrumAnalyzer.debugLog("Aurora: engine failed to start: \(error)") }
+        catch { SpectrumAnalyzer.debugLog("Orora: engine failed to start: \(error)") }
 
         // Start FIRST, then re-wire: before start the main-mixer output format
         // is a 44.1 kHz placeholder, but the device negotiates its real rate
@@ -339,7 +339,7 @@ final class PlaybackEngine: ObservableObject {
     /// entry point re-arms the engine first.
     private func ensureEngineRunning() {
         guard !engine.isRunning else { return }
-        SpectrumAnalyzer.debugLog("AURORA engine not running — restarting")
+        SpectrumAnalyzer.debugLog("ORORA engine not running — restarting")
         do {
             try engine.start()
             // Re-negotiate formats after a cold start (pre-start formats are
@@ -349,7 +349,7 @@ final class PlaybackEngine: ObservableObject {
                 engine.connect(ch.mixer, to: engine.mainMixerNode, format: fmt)
             }
         } catch {
-            SpectrumAnalyzer.debugLog("Aurora: engine restart failed: \(error)")
+            SpectrumAnalyzer.debugLog("Orora: engine restart failed: \(error)")
         }
     }
 
@@ -357,7 +357,7 @@ final class PlaybackEngine: ObservableObject {
         guard let url else { ensureEngineRunning(); resume(); return }
         ensureEngineRunning()
         guard let file = try? AVAudioFile(forReading: url) else {
-            SpectrumAnalyzer.debugLog("Aurora: could not read \(url.path)")
+            SpectrumAnalyzer.debugLog("Orora: could not read \(url.path)")
             return
         }
         let old = active
@@ -399,7 +399,7 @@ final class PlaybackEngine: ObservableObject {
                 ch.player.pause()
             }
         }
-        if isPlaying { SpectrumAnalyzer.debugLog("AURORA pause") }
+        if isPlaying { SpectrumAnalyzer.debugLog("ORORA pause") }
         isPlaying = false
         objectWillChange.send()
     }
@@ -414,7 +414,7 @@ final class PlaybackEngine: ObservableObject {
                 resumed = true
             }
         }
-        if resumed { SpectrumAnalyzer.debugLog("AURORA resume") }
+        if resumed { SpectrumAnalyzer.debugLog("ORORA resume") }
         guard resumed else { return }
         isPlaying = true
         objectWillChange.send()
@@ -433,7 +433,7 @@ final class PlaybackEngine: ObservableObject {
         }
         currentTime = 0
         duration = 0
-        if isPlaying { SpectrumAnalyzer.debugLog("AURORA pause") }
+        if isPlaying { SpectrumAnalyzer.debugLog("ORORA pause") }
         isPlaying = false
         objectWillChange.send()
     }
@@ -448,7 +448,7 @@ final class PlaybackEngine: ObservableObject {
         guard let a = active, a.file != nil else { return }
         let target = max(0, min(max(0, duration), seconds))
         a.seek(to: target, playing: isPlaying)
-        SpectrumAnalyzer.debugLog(String(format: "AURORA seek t=%.1f (dur=%.1f)", target, duration))
+        SpectrumAnalyzer.debugLog(String(format: "ORORA seek t=%.1f (dur=%.1f)", target, duration))
         currentTime = target
         objectWillChange.send()
     }
@@ -457,7 +457,7 @@ final class PlaybackEngine: ObservableObject {
         engine.mainMixerNode.volume = min(1, max(0, v))
     }
 
-    /// One-line graph state for AURORA_DEBUG silencing investigations.
+    /// One-line graph state for ORORA_DEBUG silencing investigations.
     func diagString() -> String {
         func desc(_ ch: Channel, _ name: String) -> String {
             let pf = ch.player.outputFormat(forBus: 0)

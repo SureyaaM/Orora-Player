@@ -1,4 +1,4 @@
-// aurora_rclick <x> <y>
+// orora_rclick <x> <y>
 // Dev tool: posts a synthesized right mouse click (context-menu trigger)
 // at a screen point. Used by quicktest.sh; compiled on demand.
 import CoreGraphics

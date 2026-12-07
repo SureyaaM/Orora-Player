@@ -1,4 +1,4 @@
-// aurora_key [virtualKeyCode]   (default: 49 = space)
+// orora_key [virtualKeyCode]   (default: 49 = space)
 // Dev tool: posts a synthesized keyboard event to the focused window.
 // Used by quicktest.sh (space = pause/resume); compiled on demand.
 import CoreGraphics

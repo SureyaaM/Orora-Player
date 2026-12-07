@@ -1,4 +1,4 @@
-// AuroraApp.swift — app entry point
+// OroraPlayerApp.swift — app entry point
 import SwiftUI
 import AppKit
 
@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Dev hook (AURORA_DEBUG only): AURORA_WINDOW="x,y,w,h" — force the exact
+    /// Dev hook (ORORA_DEBUG only): ORORA_WINDOW="x,y,w,h" — force the exact
     /// window frame (x,y = top-left, CGWindow convention). Why it exists:
     /// macOS state restoration can restore the test window at a stale
     /// position/size — or, worst, MULTIPLE windows (one per stale saved frame),
@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// restored duplicate is closed.
     private func enforceTestWindow(tries: Int) {
         guard ProcessInfo.processInfo.isDebugHooked,
-              let raw = ProcessInfo.processInfo.environment["AURORA_WINDOW"], !raw.isEmpty else { return }
+              let raw = ProcessInfo.processInfo.environment["ORORA_WINDOW"], !raw.isEmpty else { return }
         let p = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         guard p.count == 4, let screen = NSScreen.main else { return }
         let targets = NSApp.windows.filter { $0.styleMask.contains(.resizable) && $0.contentView != nil }
@@ -67,12 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 w.setFrame(f, display: true)
                 w.makeKeyAndOrderFront(nil)
                 if ProcessInfo.processInfo.isDebugHooked {
-                    SpectrumAnalyzer.debugLog("AURORA window forced to \(Int(p[0])),\(Int(p[1])) \(Int(p[2]))x\(Int(p[3]))")
+                    SpectrumAnalyzer.debugLog("ORORA window forced to \(Int(p[0])),\(Int(p[1])) \(Int(p[2]))x\(Int(p[3]))")
                 }
             } else {
                 w.close()   // stale restored duplicate — test runs need exactly one window
                 if ProcessInfo.processInfo.isDebugHooked {
-                    SpectrumAnalyzer.debugLog("AURORA window: closed stale restored duplicate (\(i))")
+                    SpectrumAnalyzer.debugLog("ORORA window: closed stale restored duplicate (\(i))")
                 }
             }
         }
@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct AuroraApp: App {
+struct OroraApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var app = AppModel()
 

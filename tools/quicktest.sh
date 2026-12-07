@@ -1,7 +1,7 @@
 #!/bin/bash
 # quicktest.sh (v4) — one-call UI verification, GEOMETRY-DRIVEN (no pixel
 # guessing). The app reports its own control frames to the debug file
-# ("AURORA geom <name> x= y= w= h=") and the window origin comes from
+# ("ORORA geom <name> x= y= w= h=") and the window origin comes from
 # CGWindowList, so every click targets a reported center — correct at ANY
 # window size.
 #
@@ -26,25 +26,25 @@
 # 24 short sine tones (quiet, user's volume is unchanged), unattended-safe
 # (ends paused + quits the test instance).
 #
-#   ./tools/quicktest.sh [debug-log path]   (default /tmp/aurora_test.log)
+#   ./tools/quicktest.sh [debug-log path]   (default /tmp/orora_test.log)
 set -u
 cd "$(dirname "$0")/.."
 
-LOG="${1:-/tmp/aurora_test.log}"
-SHOT=/tmp/aurora_led.png
+LOG="${1:-/tmp/orora_test.log}"
+SHOT=/tmp/orora_led.png
 TOOLS="$(dirname "$0")"
-CLICK="${TOOLS}/.aurora_click"
-WINID="${TOOLS}/.aurora_winid"
-SCROLL="${TOOLS}/.aurora_scroll"
-RCLICK="${TOOLS}/.aurora_rclick"
-FRONT="${TOOLS}/.aurora_front"
-KEY="${TOOLS}/.aurora_key"
-[ -x "$CLICK" ] || swiftc "${TOOLS}/aurora_click.swift" -o "$CLICK" 2>/dev/null
-swiftc "${TOOLS}/aurora_winid.swift" -o "$WINID" 2>/dev/null   # always: pid-filter arg
-[ -x "$SCROLL" ] || swiftc "${TOOLS}/aurora_scroll.swift" -o "$SCROLL" 2>/dev/null
-[ -x "$RCLICK" ] || swiftc "${TOOLS}/aurora_rclick.swift" -o "$RCLICK" 2>/dev/null
-[ -x "$FRONT" ] || swiftc "${TOOLS}/aurora_front.swift" -o "$FRONT" 2>/dev/null
-[ -x "$KEY" ] || swiftc "${TOOLS}/aurora_key.swift" -o "$KEY" 2>/dev/null
+CLICK="${TOOLS}/.orora_click"
+WINID="${TOOLS}/.orora_winid"
+SCROLL="${TOOLS}/.orora_scroll"
+RCLICK="${TOOLS}/.orora_rclick"
+FRONT="${TOOLS}/.orora_front"
+KEY="${TOOLS}/.orora_key"
+[ -x "$CLICK" ] || swiftc "${TOOLS}/orora_click.swift" -o "$CLICK" 2>/dev/null
+swiftc "${TOOLS}/orora_winid.swift" -o "$WINID" 2>/dev/null   # always: pid-filter arg
+[ -x "$SCROLL" ] || swiftc "${TOOLS}/orora_scroll.swift" -o "$SCROLL" 2>/dev/null
+[ -x "$RCLICK" ] || swiftc "${TOOLS}/orora_rclick.swift" -o "$RCLICK" 2>/dev/null
+[ -x "$FRONT" ] || swiftc "${TOOLS}/orora_front.swift" -o "$FRONT" 2>/dev/null
+[ -x "$KEY" ] || swiftc "${TOOLS}/orora_key.swift" -o "$KEY" 2>/dev/null
 
 FAILS=0
 ok() {
@@ -56,26 +56,26 @@ bad() {
 }
 
 # --- fresh test state (test artifacts only; the real library is untouched) --
-# No pre-sweep kill of running Aurora instances: the user may have their own
+# No pre-sweep kill of running Orora instances: the user may have their own
 # playing (we must not touch it). Our own instance is unambiguous via its pid.
-defaults delete com.aurora.player importedSongs.v1 2>/dev/null
-defaults delete com.aurora.player recentPlayedURLs 2>/dev/null
-defaults delete com.aurora.player songIDs.v1 2>/dev/null
+defaults delete com.orora.player importedSongs.v1 2>/dev/null
+defaults delete com.orora.player recentPlayedURLs 2>/dev/null
+defaults delete com.orora.player songIDs.v1 2>/dev/null
 
 # 24 short sine tones with known content and durations (24 rows so the
 # scroll tests have more rows than the viewport). Tones 1-5 keep their
 # original frequencies/durations — the mid-blend seek math below depends on
 # them (tone1=4s/440Hz, tone2=3s/330Hz, tone3=4s/550Hz, tone4=4s/660Hz,
-# tone5=3s/770Hz). Deliberately NO AURORA_IMPORT: the dev hook auto-plays
+# tone5=3s/770Hz). Deliberately NO ORORA_IMPORT: the dev hook auto-plays
 # the first import 0.5 s after launch, which would race the test's own click
 # sequence. The app no longer scans at launch, so the test seeds the SAVED
 # library file instead (the Refresh step exercises the scan, pinned to the
 # temp root).
-T1=/tmp/aurora_tone1.mp3  # 4 s 440 Hz
-T2=/tmp/aurora_tone2.mp3  # 3 s 330 Hz
-T3=/tmp/aurora_tone3.mp3  # 4 s 550 Hz
-T4=/tmp/aurora_tone4.mp3  # 4 s 660 Hz
-T5=/tmp/aurora_tone5.mp3  # 3 s 770 Hz
+T1=/tmp/orora_tone1.mp3  # 4 s 440 Hz
+T2=/tmp/orora_tone2.mp3  # 3 s 330 Hz
+T3=/tmp/orora_tone3.mp3  # 4 s 550 Hz
+T4=/tmp/orora_tone4.mp3  # 4 s 660 Hz
+T5=/tmp/orora_tone5.mp3  # 3 s 770 Hz
 [ -f "$T1" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=4" -ar 44100 -ac 1 -q:a 6 "$T1"
 [ -f "$T2" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=330:duration=3" -ar 44100 -ac 1 -q:a 6 "$T2"
 [ -f "$T3" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=550:duration=4" -ar 44100 -ac 1 -q:a 6 "$T3"
@@ -83,7 +83,7 @@ T5=/tmp/aurora_tone5.mp3  # 3 s 770 Hz
 [ -f "$T5" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=770:duration=3" -ar 44100 -ac 1 -q:a 6 "$T5"
 NTONES=24
 for i in $(seq 6 $NTONES); do
-  TONEN=/tmp/aurora_tone$i.mp3   # 3 s, 300+20i Hz (just pitch variety)
+  TONEN=/tmp/orora_tone$i.mp3   # 3 s, 300+20i Hz (just pitch variety)
   [ -f "$TONEN" ] || ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=$((300 + 20 * i)):duration=3" -ar 44100 -ac 1 -q:a 6 "$TONEN"
 done
 
@@ -91,14 +91,14 @@ done
 # Pin the music root to a folder containing ONLY the test tones so the
 # refresh rescan (step 9) finds exactly NTONES songs (the real 300+ song
 # library would otherwise race the test steps and play real music for minutes).
-ROOT=$(mktemp -d "${TMPDIR:-/tmp}/aurora_testroot.XXXXXX")
+ROOT=$(mktemp -d "${TMPDIR:-/tmp}/orora_testroot.XXXXXX")
 for i in $(seq 1 $NTONES); do
-  cp "/tmp/aurora_tone$i.mp3" "$ROOT/tone$i.mp3"
+  cp "/tmp/orora_tone$i.mp3" "$ROOT/tone$i.mp3"
 done
 # The app persists its library to a JSON file (Application Support by
-# default). AURORA_DATA_DIR points it at a throwaway dir seeded with the
+# default). ORORA_DATA_DIR points it at a throwaway dir seeded with the
 # tones — launch loads exactly these (no folder access, no scan).
-DDIR=$(mktemp -d "${TMPDIR:-/tmp}/aurora_data.XXXXXX")
+DDIR=$(mktemp -d "${TMPDIR:-/tmp}/orora_data.XXXXXX")
 {
   echo "["
   for i in $(seq 1 $NTONES); do
@@ -118,8 +118,8 @@ DDIR=$(mktemp -d "${TMPDIR:-/tmp}/aurora_data.XXXXXX")
 # Force blend ON (2.0 s — wider window than the default so the mid-blend
 # seek below can land deterministically; the user runs blend anyway).
 # Restore the original value+type on exit.
-BLEND_WAS=$(defaults read com.aurora.player blend 2>/dev/null || echo "false")
-defaults write com.aurora.player blend -float 2.0 2>/dev/null
+BLEND_WAS=$(defaults read com.orora.player blend 2>/dev/null || echo "false")
+defaults write com.orora.player blend -float 2.0 2>/dev/null
 case "$BLEND_WAS" in
   true|1) BLEND_RESTORE="-bool true" ;;
   false|0) BLEND_RESTORE="-bool false" ;;
@@ -130,38 +130,38 @@ esac
 # zombie run + 9 false failures learned the hard way). Lockfile + pid liveness
 # (a pgrep -f on the script path self-matches the launching wrapper shell —
 # that false trigger was caught on the first v6 run, EXIT=2 with no prior run).
-QT_LOCK=/tmp/.aurora_quicktest.lock
+QT_LOCK=/tmp/.orora_quicktest.lock
 if [ -f "$QT_LOCK" ] && kill -0 "$(cat "$QT_LOCK" 2>/dev/null)" 2>/dev/null \
    && [ "$(find "$QT_LOCK" -mmin -120 2>/dev/null)" ]; then
   echo "another quicktest is running (pid $(cat "$QT_LOCK")) — it must be finished or killed (pkill -f quicktest.sh) first" >&2
   exit 2
 fi
 echo $$ > "$QT_LOCK"
-UDSNAP=/tmp/.aurora_qt_ud_$$.plist
-defaults export com.aurora.player "$UDSNAP" 2>/dev/null
-trap '${APPID:+kill "$APPID" 2>/dev/null}; sleep 1; defaults write com.aurora.player blend $BLEND_RESTORE 2>/dev/null; defaults delete com.aurora.player 2>/dev/null; [ -s "$UDSNAP" ] && defaults import com.aurora.player "$UDSNAP" 2>/dev/null; if [ "$SS_HAD" = "1" ] && [ -d "$SSTMP" ]; then mv "$SSTMP" "$HOME/Library/Saved Application State/com.aurora.player.savedState"; fi; rm -rf "$ROOT" "$DDIR" "$QT_LOCK" "$UDSNAP" "$SSTMP" "$POPCTL"' EXIT
-export AURORA_DEBUG=1
-export AURORA_DEBUG_FILE="$LOG"
-export AURORA_MUSIC_ROOT="$ROOT"
-export AURORA_DATA_DIR="$DDIR"
-# Deterministic test window: the app (AURORA_DEBUG) forces exactly this frame
+UDSNAP=/tmp/.orora_qt_ud_$$.plist
+defaults export com.orora.player "$UDSNAP" 2>/dev/null
+trap '${APPID:+kill "$APPID" 2>/dev/null}; sleep 1; defaults write com.orora.player blend $BLEND_RESTORE 2>/dev/null; defaults delete com.orora.player 2>/dev/null; [ -s "$UDSNAP" ] && defaults import com.orora.player "$UDSNAP" 2>/dev/null; if [ "$SS_HAD" = "1" ] && [ -d "$SSTMP" ]; then mv "$SSTMP" "$HOME/Library/Saved Application State/com.orora.player.savedState"; fi; rm -rf "$ROOT" "$DDIR" "$QT_LOCK" "$UDSNAP" "$SSTMP" "$POPCTL"' EXIT
+export ORORA_DEBUG=1
+export ORORA_DEBUG_FILE="$LOG"
+export ORORA_MUSIC_ROOT="$ROOT"
+export ORORA_DATA_DIR="$DDIR"
+# Deterministic test window: the app (ORORA_DEBUG) forces exactly this frame
 # on launch. State restoration is the enemy — it once restored a SECOND stale
 # window (280x250, top-left) while the 932x624 main window hid behind another
 # app, sending every synthesized click into that other app (a whole run of
-# false passes, discovered via a step-11 capture). `open -F` (aurora-dev.sh)
+# false passes, discovered via a step-11 capture). `open -F` (orora-dev.sh)
 # skips restoration; clearing the savedState bundle is defense in depth.
-export AURORA_WINDOW="627,138,932,624"
-# Popover control file (the app polls it while AURORA_DEBUG; empty = no-op)
-POPCTL=/tmp/.aurora_pop_ctl_$$
+export ORORA_WINDOW="627,138,932,624"
+# Popover control file (the app polls it while ORORA_DEBUG; empty = no-op)
+POPCTL=/tmp/.orora_pop_ctl_$$
 : > "$POPCTL"
 # Snapshot the saved-state bundle (don't delete — that would wipe the user's
 # own window position; restore it in the EXIT trap) so restoration is a no-op.
-SSSRC="$HOME/Library/Saved Application State/com.aurora.player.savedState"
-SSTMP=/tmp/.aurora_qt_ss_$$
+SSSRC="$HOME/Library/Saved Application State/com.orora.player.savedState"
+SSTMP=/tmp/.orora_qt_ss_$$
 SS_HAD=0
 [ -d "$SSSRC" ] && SS_HAD=1 && rm -rf "$SSTMP" && mv "$SSSRC" "$SSTMP"
-export AURORA_POP_CONTROL="$POPCTL"
-./aurora-dev.sh >/dev/null
+export ORORA_POP_CONTROL="$POPCTL"
+./orora-dev.sh >/dev/null
 
 # The display may well sleep mid-run; that is fine — `screencapture` reads the
 # window server's content and works with the display off, and the synthesized
@@ -174,14 +174,14 @@ APPID=""
 WIN=""
 for i in $(seq 1 25); do
   sleep 1
-  # The test instance is the newest Aurora process (a user instance may be
+  # The test instance is the newest Orora process (a user instance may be
   # running too — filter the window list to our pid).
-  [ -z "$APPID" ] && APPID=$(pgrep -x Aurora 2>/dev/null | sort -n | tail -1)
+  [ -z "$APPID" ] && APPID=$(pgrep -x Orora 2>/dev/null | sort -n | tail -1)
   WINFO=$("$WINID" ${APPID:+"$APPID"} 2>/dev/null | awk '/layer=0/{print; exit}')
-  # The forced-frame line (AURORA_WINDOW) gates the capture: the window may
+  # The forced-frame line (ORORA_WINDOW) gates the capture: the window may
   # briefly appear at a stale restored position before the app re-frames it,
   # so the geometry we freeze here must be POST-hook.
-  if [ -n "$WINFO" ] && grep -q "AURORA geom seek" "$LOG" 2>/dev/null && grep -q "AURORA geom row0" "$LOG" 2>/dev/null      && grep -q "AURORA window forced" "$LOG" 2>/dev/null; then
+  if [ -n "$WINFO" ] && grep -q "ORORA geom seek" "$LOG" 2>/dev/null && grep -q "ORORA geom row0" "$LOG" 2>/dev/null      && grep -q "ORORA window forced" "$LOG" 2>/dev/null; then
     WIN="$WINFO"
     break
   fi
@@ -207,12 +207,12 @@ sleep 1   # let any post-restore clamp settle (geom re-reports on size change)
 
 echo "--- 1b. no scan at launch (W4-2: saved library loads; scan is Refresh-only) ---"
 sleep 3
-if grep -q "AURORA loadLibrary count=$NTONES" "$LOG" 2>/dev/null; then
+if grep -q "ORORA loadLibrary count=$NTONES" "$LOG" 2>/dev/null; then
     ok "saved library loaded at launch ($NTONES songs, zero folder access)"
   else
-    bad "saved library did not load ($(grep -o 'AURORA loadLibrary count=[0-9]*' "$LOG" 2>/dev/null | tail -1 || echo none))"
+    bad "saved library did not load ($(grep -o 'ORORA loadLibrary count=[0-9]*' "$LOG" 2>/dev/null | tail -1 || echo none))"
   fi
-if grep -q "AURORA scan finished" "$LOG" 2>/dev/null; then
+if grep -q "ORORA scan finished" "$LOG" 2>/dev/null; then
   bad "a scan ran at launch (must be refresh-only)"
 else
   ok "no scan at launch (scan is Refresh-only now)"
@@ -233,7 +233,7 @@ osa() {
   )
 }
 
-# Verified front: bring Aurora to the front, then CONFIRM System Events sees
+# Verified front: bring Orora to the front, then CONFIRM System Events sees
 # it as frontmost. With a wedged/asleep display the set-frontmost can fail
 # silently and the following CGEvent click lands on whatever window is on
 # top (usually this Hermes app) — a 4 s song click then "plays" the wrong
@@ -242,10 +242,10 @@ front() {
   local i f
   for i in 1 2 3 4; do
     if ! display_ok; then sleep 2; continue; fi
-    osa -e 'tell application "System Events" to set frontmost of process "Aurora" to true' >/dev/null 2>&1
+    osa -e 'tell application "System Events" to set frontmost of process "Orora" to true' >/dev/null 2>&1
     sleep 0.5
     f=$(osa -e 'tell application "System Events" to name of first process whose frontmost is true' 2>/dev/null)
-    [ "$f" = "Aurora" ] && return 0
+    [ "$f" = "Orora" ] && return 0
   done
   return 1
 }
@@ -264,7 +264,7 @@ display_ok() {
 # every sidebar/toolbar click. The presenting BUTTON toggles it deterministically,
 # and the pop-* geometry reporters are the ground truth: they stop 1-2 s after
 # the popover closes and resume when it opens.
-# The app logs a deterministic popover show/hide event (AURORA_DEBUG only).
+# The app logs a deterministic popover show/hide event (ORORA_DEBUG only).
 # The OLD check (a fixed 15-line tail window of the 2 s geometry reporters)
 # had a straddle failure: a reporter line logged UP TO 2 s before the close
 # click still sat inside the window, so close_popover "re-closed" a just-
@@ -272,7 +272,7 @@ display_ok() {
 # the stale line had aged out of the window. The open popover then silently
 # swallowed every sidebar/toolbar click that followed (steps 12/13/14).
 popover_open() {
-  grep "AURORA popover" "$LOG" 2>/dev/null | tail -1 | grep -q "show=1"
+  grep "ORORA popover" "$LOG" 2>/dev/null | tail -1 | grep -q "show=1"
 }
 # NSButton ignores an ACTIVATING click (one that only makes its window key):
 # while the popover holds key, the first synthesized click on the main window
@@ -299,7 +299,7 @@ close_popover() {
   for i in 1 2 3; do
     LOG_BASELINE=$(wc -l < "$LOG")
     echo close > "$POPCTL"
-    waituntil_new 6 "AURORA popover show=0" && return 0
+    waituntil_new 6 "ORORA popover show=0" && return 0
   done
   return 1
 }
@@ -309,13 +309,13 @@ close_popover() {
 open_popover() {
   : > "$POPCTL"   # clear any stale "close" BEFORE opening (the 0.5 s poller
                   # would otherwise undo the fresh open)
-  if click_button_verified btn-settings "AURORA popover show=1"; then
+  if click_button_verified btn-settings "ORORA popover show=1"; then
     : > "$POPCTL"
     return 0
   fi
   LOG_BASELINE=$(wc -l < "$LOG")
   echo open > "$POPCTL"
-  if waituntil_new 6 "AURORA popover show=1"; then
+  if waituntil_new 6 "ORORA popover show=1"; then
     : > "$POPCTL"
     return 0
   fi
@@ -324,7 +324,7 @@ open_popover() {
 # Confirm the popover actually opened (deterministic show event; the callers
 # — steps 11/13 — always start from a verified-closed state).
 popover_wait_open() {
-  waituntil_new 8 "AURORA popover show=1"
+  waituntil_new 8 "ORORA popover show=1"
 }
 # colorPacks.v1 / playlists.v1 are stored as JSON Data blobs — `defaults read`
 # shows a hex byte dump and grep for the name can NEVER match (this made the
@@ -332,8 +332,8 @@ popover_wait_open() {
 # Decode the exported plist properly instead.
 plist_contains() {   # $1 = defaults key, $2 = substring
   local f rc
-  f=$(mktemp /tmp/.aurora_qt_pl.XXXXXX) || return 1
-  defaults export com.aurora.player > "$f" 2>/dev/null || { rm -f "$f"; return 1; }
+  f=$(mktemp /tmp/orora_qt_pl.XXXXXX) || return 1
+  defaults export com.orora.player > "$f" 2>/dev/null || { rm -f "$f"; return 1; }
   python3 - "$f" "$1" "$2" <<'PY'
 import sys, plistlib
 path, key, sub = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -363,7 +363,7 @@ window_origin() {
 # center, combined with the window's CURRENT origin.
 wingeom() {
   local line gx gy gw gh ox oy
-  line=$(grep "AURORA geom $1 " "$LOG" 2>/dev/null | tail -1)
+  line=$(grep "ORORA geom $1 " "$LOG" 2>/dev/null | tail -1)
   [ -z "$line" ] && { echo "none"; return; }
   gx=$(echo "$line" | sed -n 's/.* x=\([0-9.]*\).*/\1/p')
   gy=$(echo "$line" | sed -n 's/.* y=\([0-9.]*\).*/\1/p')
@@ -404,7 +404,7 @@ click() {
 # would choke on it.)
 clickscreen() {
   local line gx gy gw gh c
-  line=$(grep "AURORA geom $1 " "$LOG" 2>/dev/null | tail -1)
+  line=$(grep "ORORA geom $1 " "$LOG" 2>/dev/null | tail -1)
   [ -z "$line" ] && { echo "  (no screen geom for $1 yet)"; return 1; }
   gx=$(echo "$line" | sed -n 's/.* x=\([0-9.]*\).*/\1/p')
   gy=$(echo "$line" | sed -n 's/.* y=\([0-9.]*\).*/\1/p')
@@ -426,12 +426,12 @@ count() {
 
 # lastclock -> "t dur playing song" of the most recent 1 Hz clock line.
 lastclock() {
-  grep "AURORA clock" "$LOG" 2>/dev/null | tail -1 | \
+  grep "ORORA clock" "$LOG" 2>/dev/null | tail -1 | \
     sed -n 's/.*t=\([0-9.]*\) dur=\([0-9.]*\) playing=\([0-9]\) song=\(.*\)/\1 \2 \3 \4/p'
 }
 
 lastplay() {
-  grep -o "AURORA play title=[^ ]*" "$LOG" 2>/dev/null | tail -1
+  grep -o "ORORA play title=[^ ]*" "$LOG" 2>/dev/null | tail -1
 }
 
 # waituntil SECONDS "pattern" — sleeps up to SECONDS until pattern appears.
@@ -459,11 +459,11 @@ waituntil_new() {
 }
 
 echo "--- 1. settings button visible on launch (toolbar intact) ---"
-if grep -q "AURORA geom btn-settings" "$LOG" 2>/dev/null; then
+if grep -q "ORORA geom btn-settings" "$LOG" 2>/dev/null; then
   ok "settings button present in the toolbar (geom reported)"
 else
-  waituntil 10 "AURORA geom btn-settings"
-  if grep -q "AURORA geom btn-settings" "$LOG" 2>/dev/null; then
+  waituntil 10 "ORORA geom btn-settings"
+  if grep -q "ORORA geom btn-settings" "$LOG" 2>/dev/null; then
     ok "settings button present in the toolbar (geom reported late)"
   else
     bad "no settings-button geometry — toolbar likely hidden on launch"
@@ -471,22 +471,22 @@ else
 fi
 
 echo "--- 2. single-click row 0 plays tone1 (one click, no re-click) ---"
-# The row container logs its own dispatch: "AURORA trigger=tableclick idx=N"
+# The row container logs its own dispatch: "ORORA trigger=tableclick idx=N"
 # appears only when a real click lands on row N and resolves to it. With
 # acceptsFirstMouse even a non-active window dispatches on the FIRST click —
 # the old "I have to click the song again" bug is a regression test here.
-PT0=$(count 'AURORA trigger=tableclick idx=0\b')
+PT0=$(count 'ORORA trigger=tableclick idx=0\b')
 click row0
 sleep 1.5
-if [ "$(count 'AURORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
+if [ "$(count 'ORORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
   ok "single click on row 0 dispatched (tableclick idx=0)"
 else
   click row0 -28
   sleep 1.5
-  if [ "$(count 'AURORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
+  if [ "$(count 'ORORA trigger=tableclick idx=0\b')" -gt "$PT0" ]; then
     ok "single click dispatched (after 28pt origin correction)"
   else
-    bad "row click never dispatched (no tableclick idx=0 line; last trigger: $(grep 'AURORA trigger' "$LOG" | tail -1))"
+    bad "row click never dispatched (no tableclick idx=0 line; last trigger: $(grep 'ORORA trigger' "$LOG" | tail -1))"
   fi
 fi
 
@@ -509,11 +509,11 @@ for i in 1 2 3 4 5 6 7; do
   R=$(echo "4 9 2 4 5 5 5" | cut -d' ' -f$i)
   LOG_BASELINE=$(wc -l < "$LOG")
   click "row$R" >/dev/null
-  waituntil_new 5 "AURORA trigger=tableclick"
-  TRIG=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep "AURORA trigger=tableclick" | tail -1)
+  waituntil_new 5 "ORORA trigger=tableclick"
+  TRIG=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep "ORORA trigger=tableclick" | tail -1)
   SHOWN=$(echo "$TRIG" | sed -n 's/.* shown=//p')
   sleep 1.0
-  PLAYED=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep -o "AURORA play title=[^ ]*" | tail -1 | sed 's/AURORA play title=//')
+  PLAYED=$(tail -n +$((LOG_BASELINE + 1)) "$LOG" 2>/dev/null | grep -o "ORORA play title=[^ ]*" | tail -1 | sed 's/ORORA play title=//')
   if [ -n "${SHOWN:-}" ] && [ "${SHOWN:-}" = "${PLAYED:-}" ]; then
     ok "row $R: shown='$SHOWN' -> played '$PLAYED'"
   else
@@ -533,12 +533,12 @@ echo "--- 2b. scroll moves the list; what you see is what you click; right-click
 # Bug 1 (dead scroll): real wheel events in the LEFT pane (not the window
 # center — that's the spectrum pane) must advance the visible row set.
 read -r CX CY <<< "$(wingeom row0)"
-MAXB=$(grep "AURORA geom row" "$LOG" 2>/dev/null | awk '{print $3}' | tr -d 'row=' | sort -n | tail -1)
+MAXB=$(grep "ORORA geom row" "$LOG" 2>/dev/null | awk '{print $3}' | tr -d 'row=' | sort -n | tail -1)
 "$SCROLL" "$CX" "$CY" -8 8 >/dev/null; sleep 1
 "$SCROLL" "$CX" "$CY" -8 8 >/dev/null; sleep 1
 "$SCROLL" "$CX" "$CY" -8 8 >/dev/null; sleep 1
 sleep 3   # let the momentum fully settle
-MAXA=$(grep "AURORA geom row" "$LOG" 2>/dev/null | awk '{print $3}' | tr -d 'row=' | sort -n | tail -1)
+MAXA=$(grep "ORORA geom row" "$LOG" 2>/dev/null | awk '{print $3}' | tr -d 'row=' | sort -n | tail -1)
 echo "    max visible row: ${MAXB:-?} -> ${MAXA:-?}"
 if [ -n "$MAXA" ] && [ "$MAXA" -gt 15 ] 2>/dev/null && [ "$MAXA" -gt "${MAXB:-99}" ]; then
   ok "real scroll wheel moves the list (row ${MAXB:-?} -> $MAXA)"
@@ -550,7 +550,7 @@ fi
 # by its own index, so the visible row and the clicked row cannot diverge.
 # (Two-tone library would fit the viewport; 24 rows guarantees a real scroll.)
 for try in 1 2 3; do
-  SEEROW=$(grep "AURORA geom row" "$LOG" 2>/dev/null | tail -25 | while read -r ln; do
+  SEEROW=$(grep "ORORA geom row" "$LOG" 2>/dev/null | tail -25 | while read -r ln; do
     RY=$(echo "$ln" | sed -n 's/.*y=\([0-9.]*\).*/\1/p')
     RH=$(echo "$ln" | sed -n 's/.*h=\([0-9.]*\).*/\1/p')
     awk -v y="${RY:-0}" -v h="${RH:-39}" 'BEGIN{exit !((y + h/2) > 100 && (y + h/2) < 590)}' && echo "$ln"
@@ -564,8 +564,8 @@ if [ -n "$SEEROW" ]; then
   SB=$(wc -l < "$LOG")
   click "row$IDX"
   sleep 1.5
-  LAST=$(grep "AURORA trigger=tableclick" "$LOG" 2>/dev/null | tail -1)
-  if echo "$LAST" | grep -q "idx=$IDX\$" && [ "$(tail -n +$((SB + 1)) "$LOG" | grep -c "AURORA play title=$EXPECT")" -gt 0 ]; then
+  LAST=$(grep "ORORA trigger=tableclick" "$LOG" 2>/dev/null | tail -1)
+  if echo "$LAST" | grep -q "idx=$IDX\$" && [ "$(tail -n +$((SB + 1)) "$LOG" | grep -c "ORORA play title=$EXPECT")" -gt 0 ]; then
     ok "post-scroll click on row $IDX played $EXPECT (what you see is what you click)"
   else
     bad "post-scroll click on row $IDX -> $LAST / $(lastplay) (expected $EXPECT)"
@@ -574,12 +574,12 @@ else
   bad "no visible row geometry after scroll (settling never stabilized?)"
 fi
 # Context menu: right-click a row and demand the table builds its menu.
-MB=$(count "AURORA menu")
+MB=$(count "ORORA menu")
 if [ -n "${SEEROW:-}" ]; then
   read -r CX CY <<< "$(wingeom "row$IDX")"
   "$RCLICK" "$CX" "$CY" >/dev/null
   sleep 1.5
-  MA=$(count "AURORA menu")
+  MA=$(count "ORORA menu")
   "$KEY" 53 >/dev/null   # escape: dismiss the menu
   echo "    menu presentations: $MB -> $MA"
   if [ "$MA" -gt "$MB" ]; then
@@ -598,8 +598,8 @@ echo "--- 3b. list pane is deep black (reported grey pane) ---"
 # at reported centers land on the right row), so capture pixels map 1:1.
 # Grey controlBackgroundColor (~230 in light appearance) fails; the fixed
 # pane (deep theme black, near 0) passes.
-ROW0LINE=$(grep "AURORA geom row0 " "$LOG" 2>/dev/null | tail -1)
-[ -z "$ROW0LINE" ] && ROW0LINE=$(grep "AURORA geom row" "$LOG" 2>/dev/null | head -1)
+ROW0LINE=$(grep "ORORA geom row0 " "$LOG" 2>/dev/null | tail -1)
+[ -z "$ROW0LINE" ] && ROW0LINE=$(grep "ORORA geom row" "$LOG" 2>/dev/null | head -1)
 PYBIN=$(command -v python3)
 $PYBIN -c "import PIL" 2>/dev/null || PYBIN=/opt/homebrew/bin/python3
 if [ -f "$SHOT" ] && [ -n "$ROW0LINE" ]; then
@@ -634,12 +634,12 @@ else
 fi
 
 echo "--- 4. seek tone1 mid-song (baseline) ---"
-S0=$(count "AURORA seek")
+S0=$(count "ORORA seek")
 click seek
 sleep 0.8
-S1=$(count "AURORA seek")
+S1=$(count "ORORA seek")
 if [ "$S1" -gt "$S0" ]; then
-  ok "scrubber click seeks ($(grep -o 'AURORA seek t=[0-9.]*[^ ]*' "$LOG" | tail -1))"
+  ok "scrubber click seeks ($(grep -o 'ORORA seek t=[0-9.]*[^ ]*' "$LOG" | tail -1))"
 else
   bad "no seek after scrubber click"
 fi
@@ -653,7 +653,7 @@ echo "--- 5. auto-advance, then seek MID-BLEND (the reported bug) ---"
 # INSIDE the 2.0 s crossfade, where the old song is still the louder channel.
 click row0
 LOG_BASELINE=$(wc -l < "$LOG")
-waituntil_new 12 "AURORA play title=tone2"
+waituntil_new 12 "ORORA play title=tone2"
 click seek
 sleep 1.5
 # The FIRST tone2 clock line logged after this seek must sit near the seek
@@ -662,12 +662,12 @@ sleep 1.5
 # re-ignited it, leaving the current song's clock stuck: "seek doesn't work
 # after auto-advance". (If no tone2 clock line was logged before tone2
 # ended — the advance raced the tick — accept the logged seek target.)
-LAST_SEEK_LINE=$(grep -n "AURORA seek" "$LOG" | tail -1 | cut -d: -f1)
+LAST_SEEK_LINE=$(grep -n "ORORA seek" "$LOG" | tail -1 | cut -d: -f1)
 FIRST_T=$(awk -v n="$LAST_SEEK_LINE" '
-  $0 ~ /AURORA clock/ && $0 ~ /song=tone2/ && NR > n {
+  $0 ~ /ORORA clock/ && $0 ~ /song=tone2/ && NR > n {
     for (i = 1; i <= NF; i++) if ($i ~ /^t=/) { print substr($i, 3); exit }
   }' "$LOG")
-SEEK_T=$(grep "AURORA seek t=" "$LOG" | tail -1 | sed -n 's/.*t=\([0-9.]*\).*/\1/p')
+SEEK_T=$(grep "ORORA seek t=" "$LOG" | tail -1 | sed -n 's/.*t=\([0-9.]*\).*/\1/p')
 if [ -n "${FIRST_T:-}" ] && awk -v t="$FIRST_T" 'BEGIN{exit !(t >= 1.25)}'; then
   ok "mid-blend seek moved the current song (first tone2 clock ${FIRST_T}s ~ target ${SEEK_T:-1.5}s)"
 elif [ -z "${FIRST_T:-}" ] && [ -n "${SEEK_T:-}" ] && awk -v t="$SEEK_T" 'BEGIN{exit !(t > 1.0 && t < 2.5)}'; then
@@ -693,7 +693,7 @@ for i in 1 2 3; do
   sleep 0.8
   # The trigger tag is the click-landing proof (a natural chain advance leaves
   # no trigger line); retry if the button never received the event.
-  tail -n +$((NB+1)) "$LOG" 2>/dev/null | grep -q "AURORA trigger=next" || continue
+  tail -n +$((NB+1)) "$LOG" 2>/dev/null | grep -q "ORORA trigger=next" || continue
   lp=$(lastplay)
   case "$lp" in
     *tone4*) : ;;                    # ignored (still priming) — retry
@@ -707,7 +707,7 @@ if [ -n "$ok_next" ]; then
 else
   bad "next never advanced (still $(lastplay))"
 fi
-waituntil_new 6 "AURORA play title=tone5"   # ensure tone5 is current (fresh evidence from the next-click above)
+waituntil_new 6 "ORORA play title=tone5"   # ensure tone5 is current (fresh evidence from the next-click above)
 sleep 0.2
 # prev on a STOPPED app can't "land on tone4" (it restarts/seeks) — if the
 # short tones drained the queue meanwhile, re-establish a live chain first.
@@ -720,7 +720,7 @@ fi
 PB2=$(wc -l < "$LOG")
 click btn-prev
 sleep 0.6
-tail -n +$((PB2+1)) "$LOG" 2>/dev/null | grep -q "AURORA trigger=prev" || { click btn-prev; sleep 0.6; }
+tail -n +$((PB2+1)) "$LOG" 2>/dev/null | grep -q "ORORA trigger=prev" || { click btn-prev; sleep 0.6; }
 lp=$(lastplay)
 if echo "$lp" | grep -q "tone5"; then   # prev dropped — one retry
   click btn-prev
@@ -734,17 +734,17 @@ else
 fi
 
 echo "--- 6. click row 2 (tone3): must play tone3, then advance EXACTLY once ---"
-PC=$(count "AURORA play title=")
-PC3=$(count "AURORA play title=tone3")
-PT2=$(count 'AURORA trigger=tableclick idx=2\b')
+PC=$(count "ORORA play title=")
+PC3=$(count "ORORA play title=tone3")
+PT2=$(count 'ORORA trigger=tableclick idx=2\b')
 click row2
 sleep 1.5
 # With blend ON the handoff fires ~1.85 s into a 4 s song, so 1.5 s in we
 # can assert BOTH: the click started tone3, and no premature blend handoff
 # happened (a polluted clock would have fired it at 0.1-1.5 s).
-if [ "$(lastplay)" = "AURORA play title=tone3" ]; then
+if [ "$(lastplay)" = "ORORA play title=tone3" ]; then
   ok "clicked row 2 plays tone3, and still tone3 at 1.5 s (no phantom handoff)"
-elif [ "$(count 'AURORA trigger=tableclick idx=2\b')" -gt "$PT2" ] && [ "$(count "AURORA play title=tone3")" -gt "$PC3" ]; then
+elif [ "$(count 'ORORA trigger=tableclick idx=2\b')" -gt "$PT2" ] && [ "$(count "ORORA play title=tone3")" -gt "$PC3" ]; then
   # The app's own tap log is the arbiter: if the overlay received the tap,
   # resolved it to row 2, and tone3 got a play line, the click worked —
   # whatever the assertion clock says (a slow `front` can push the check
@@ -756,12 +756,12 @@ fi
 # Then let the blend handoff + data-end advance play out (chain: tone3 ->
 # tone4 [handoff] -> tone5 [data end]; accept either as the last one).
 LOG_BASELINE=$(wc -l < "$LOG")
-waituntil_new 7 "AURORA play title=tone4"
+waituntil_new 7 "ORORA play title=tone4"
 sleep 1.2   # the debug log flushes on an async queue — let it settle
-PD=$(count "AURORA play title=")
+PD=$(count "ORORA play title=")
 NEW=$((PD - PC))
 case "$(lastplay)" in
-  "AURORA play title=tone4"|"AURORA play title=tone5")
+  "ORORA play title=tone4"|"ORORA play title=tone5")
     ok "tone3 ended -> advance chain landed on tone4/tone5 (play lines +$NEW, last: $(lastplay))" ;;
   *)
     bad "expected advance to tone4/tone5 after tone3 ended (play lines +$NEW, last: $(lastplay))" ;;
@@ -771,18 +771,18 @@ echo "--- 7. re-click row 3 (tone4) NEAR ITS END: must restart tone4, not double
 # tone4 is 4 s and started ~4-6 s ago; wait until it is deep into the song.
 sleep 3.0
 LOG_BASELINE=$(wc -l < "$LOG")
-PC4=$(count "AURORA play title=tone4")
-PT3=$(count 'AURORA trigger=tableclick idx=3\b')
+PC4=$(count "ORORA play title=tone4")
+PT3=$(count 'ORORA trigger=tableclick idx=3\b')
 click row3
 sleep 1.5
-if [ "$(lastplay)" = "AURORA play title=tone4" ]; then
+if [ "$(lastplay)" = "ORORA play title=tone4" ]; then
   ok "re-click near the end restarts tone4 (no phantom advance)"
-elif [ "$(count 'AURORA trigger=tableclick idx=3\b')" -gt "$PT3" ] && [ "$(count "AURORA play title=tone4")" -gt "$PC4" ]; then
+elif [ "$(count 'ORORA trigger=tableclick idx=3\b')" -gt "$PT3" ] && [ "$(count "ORORA play title=tone4")" -gt "$PC4" ]; then
   ok "tap received, resolved row 3, tone4 (re)played (slow-front timing drift; app correct)"
 else
   bad "re-click near the end produced: $(lastplay)"
 fi
-waituntil_new 8 "AURORA advance: queue exhausted"
+waituntil_new 8 "ORORA advance: queue exhausted"
 
 echo "--- 8. pause with space: transport clock must FREEZE ---"
 click row1
@@ -802,7 +802,7 @@ for attempt in 1 2 3; do
   sleep 0.6
   osa -e 'tell application "System Events" to keystroke " "' >/dev/null 2>&1
   sleep 1.2
-  if tail -n +"$((LOG_BASELINE + 1))" "$LOG" 2>/dev/null | grep -q "AURORA pause"; then PAUSED=1; break; fi
+  if tail -n +"$((LOG_BASELINE + 1))" "$LOG" 2>/dev/null | grep -q "ORORA pause"; then PAUSED=1; break; fi
 done
 if [ "$PAUSED" = "1" ]; then
   ok "space paused playback (attempt $attempt)"
@@ -827,7 +827,7 @@ front
 sleep 0.4
 osa -e 'tell application "System Events" to keystroke " "' >/dev/null 2>&1
 sleep 1.5
-if tail -n +"$((LOG_BASELINE + 1))" "$LOG" 2>/dev/null | grep -q "AURORA resume"; then
+if tail -n +"$((LOG_BASELINE + 1))" "$LOG" 2>/dev/null | grep -q "ORORA resume"; then
   read -r T2A _ _ _ <<< "$(lastclock)"
   ok "space resumed; clock at ${T2A:-?} s"
 else
@@ -835,7 +835,7 @@ else
 fi
 # Display-sleep guard: held while playing (the user's "don't let the display
 # sleep during music" requirement — movie-grade when the system grants it).
-if pmset -g assertions 2>/dev/null | grep -q "Aurora is playing music"; then
+if pmset -g assertions 2>/dev/null | grep -q "Orora is playing music"; then
   ok "display-sleep guard held while playing"
 else
   bad "no display-sleep assertion while playing"
@@ -854,7 +854,7 @@ else
   echo "  (queue already exhausted -> auto-stopped; silence is the state, no second space)"
 fi
 sleep 1
-if pmset -g assertions 2>/dev/null | grep -q "Aurora is playing music"; then
+if pmset -g assertions 2>/dev/null | grep -q "Orora is playing music"; then
   bad "display-sleep assertion still held after pause"
 else
   ok "display-sleep guard released on pause (an idle machine can still sleep)"
@@ -870,10 +870,10 @@ fi
 echo "--- 9. refresh button triggers THE scan (W4-2) and re-syncs the queue ---"
 click btn-refresh
 for i in $(seq 1 15); do
-  grep -q "AURORA scan finished count=" "$LOG" 2>/dev/null && break
+  grep -q "ORORA scan finished count=" "$LOG" 2>/dev/null && break
   sleep 1
 done
-SCAN=$(grep -o "AURORA scan finished count=[0-9]*" "$LOG" | tail -1)
+SCAN=$(grep -o "ORORA scan finished count=[0-9]*" "$LOG" | tail -1)
 if [ -n "$SCAN" ]; then
   Q=$(grep -o "queue=[0-9]*" "$LOG" | tail -1)
   ok "$SCAN -> subsequent ops logged $Q (queue follows the scan, ids stable)"
@@ -883,13 +883,13 @@ fi
 
 echo "--- 10. idle state: cap FLOOR visible, clean panel, no footer/label ---"
 sleep 3   # let any peaks fall to the bottom row
-screencapture -x -l"$WID" /tmp/aurora_idle.png 2>/dev/null && echo "  captured /tmp/aurora_idle.png" || echo "  (idle capture failed)"
+screencapture -x -l"$WID" /tmp/orora_idle.png 2>/dev/null && echo "  captured /tmp/orora_idle.png" || echo "  (idle capture failed)"
 
 echo "--- 11. settings popover: one color well per band color ---"
 LOG_BASELINE=$(wc -l < "$LOG")
 if open_popover; then
   sleep 1.2
-  screencapture -x /tmp/aurora_pop.png 2>/dev/null && echo "  captured /tmp/aurora_pop.png" || echo "  (popover capture failed)"
+  screencapture -x /tmp/orora_pop.png 2>/dev/null && echo "  captured /tmp/orora_pop.png" || echo "  (popover capture failed)"
   close_popover && echo "  (popover closed for the sidebar steps)" || echo "  (popover would not close — later steps will re-close it)"
 else
   bad "settings button not clickable (popover check skipped)"
@@ -908,7 +908,7 @@ else
   for i in 1 2 3; do
     LOG_BASELINE=$(wc -l < "$LOG")
     if click btn-newplaylist; then
-      if waituntil_new 6 "AURORA prompt open"; then prompt_up=1; break; fi
+      if waituntil_new 6 "ORORA prompt open"; then prompt_up=1; break; fi
     fi
     front
     osa -e 'tell application "System Events" to keystroke escape' >/dev/null 2>&1
@@ -918,15 +918,15 @@ else
     front
     sleep 0.3
     # Click the alert's text field for real (UI scripting) so keystrokes land.
-    osa -e 'tell application "System Events" to tell process "Aurora" to click text field 1 of window 1' >/dev/null 2>&1
+    osa -e 'tell application "System Events" to tell process "Orora" to click text field 1 of window 1' >/dev/null 2>&1
     sleep 0.3
     osa -e "tell application \"System Events\" to keystroke \"$PN\"" >/dev/null 2>&1
     osa -e 'tell application "System Events" to keystroke return' >/dev/null 2>&1
     sleep 1.0
-    if grep -q "AURORA playlist create name=$PN" "$LOG" 2>/dev/null && plist_contains playlists.v1 "$PN"; then
+    if grep -q "ORORA playlist create name=$PN" "$LOG" 2>/dev/null && plist_contains playlists.v1 "$PN"; then
       ok "new playlist \"$PN\" created and persisted"
     else
-      bad "playlist not persisted after the create prompt ($(grep -o 'AURORA playlist create.*' "$LOG" | tail -1 || echo no-create-line))"
+      bad "playlist not persisted after the create prompt ($(grep -o 'ORORA playlist create.*' "$LOG" | tail -1 || echo no-create-line))"
     fi
   else
     bad "New Playlist prompt never appeared (button click never landed)"
@@ -934,7 +934,7 @@ else
 fi
 
 echo "--- 13. settings popover: color pack + hex field (W4-4, W4-5) ---"
-MAINHEX_WAS=$(defaults read com.aurora.player mainHex 2>/dev/null || echo "#00E5FF")
+MAINHEX_WAS=$(defaults read com.orora.player mainHex 2>/dev/null || echo "#00E5FF")
 close_popover   # idempotent: an earlier step may have left it open
 LOG_BASELINE=$(wc -l < "$LOG")
 if ! display_ok; then
@@ -981,7 +981,7 @@ elif open_popover; then
   osa -e 'tell application "System Events" to keystroke "12AB34"' >/dev/null 2>&1
   osa -e 'tell application "System Events" to keystroke return' >/dev/null 2>&1
   sleep 0.8
-  MH=$(defaults read com.aurora.player mainHex 2>/dev/null)
+  MH=$(defaults read com.orora.player mainHex 2>/dev/null)
   if [ "$MH" = "#12AB34" ]; then
     ok "hex field committed #12AB34 to the bar color"
   else
@@ -990,7 +990,7 @@ elif open_popover; then
   # Verified popover close before step 14 (button toggle; the pop-* reporters
   # stop once it's gone) — a stuck popover would cover the sidebar click.
   close_popover || echo "  (popover would not close — step 14 guards again)"
-  defaults write com.aurora.player mainHex -string "$MAINHEX_WAS" 2>/dev/null
+  defaults write com.orora.player mainHex -string "$MAINHEX_WAS" 2>/dev/null
 else
   bad "settings popover not reachable (pack/hex checks skipped)"
 fi
@@ -998,20 +998,20 @@ fi
 echo "--- 14. turntable (W4-9) ---"
 close_popover   # idempotent guard: a stuck settings popover covers the sidebar
 if display_ok; then
-  PT0=$(count 'AURORA trigger=tableclick idx=0$')
+  PT0=$(count 'ORORA trigger=tableclick idx=0$')
   PB=$(wc -l < "$LOG")
   click row0
   sleep 1.2
   # First click can be an activating click (NSButton ignores it when the
   # window is not key) — retry only if NO new evidence (dispatch or play)
   # arrived. Rows accept first-mouse, so this retry is usually unnecessary.
-  if [ "$(count 'AURORA trigger=tableclick idx=0$')" -le "$PT0" ]      && ! tail -n +$((PB+1)) "$LOG" 2>/dev/null | grep -q "AURORA play title="; then
+  if [ "$(count 'ORORA trigger=tableclick idx=0$')" -le "$PT0" ]      && ! tail -n +$((PB+1)) "$LOG" 2>/dev/null | grep -q "ORORA play title="; then
     click row0
     sleep 1.2
   fi
-  if [ "$(lastplay)" = "AURORA play title=tone1" ]; then
+  if [ "$(lastplay)" = "ORORA play title=tone1" ]; then
     ok "row 0 plays tone1 under the turntable"
-  elif [ "$(count 'AURORA trigger=tableclick idx=0$')" -gt "$PT0" ]; then
+  elif [ "$(count 'ORORA trigger=tableclick idx=0$')" -gt "$PT0" ]; then
     ok "row-0 dispatch received (slow-front timing drift; captures are the turntable check)"
   else
     bad "turntable play: $(lastplay)"
@@ -1019,13 +1019,13 @@ if display_ok; then
 else
   bad "display asleep — row click skipped (not a code failure)"
 fi
-screencapture -x -l"$WID" /tmp/aurora_turn_mid.png 2>/dev/null && echo "  captured /tmp/aurora_turn_mid.png (swapped in)"
+screencapture -x -l"$WID" /tmp/orora_turn_mid.png 2>/dev/null && echo "  captured /tmp/orora_turn_mid.png (swapped in)"
 sleep 1.0
-screencapture -x -l"$WID" /tmp/aurora_turn.png 2>/dev/null && echo "  captured /tmp/aurora_turn.png (settled, spinning)"
+screencapture -x -l"$WID" /tmp/orora_turn.png 2>/dev/null && echo "  captured /tmp/orora_turn.png (settled, spinning)"
 
 # The test imported looping tones and repeat may be on — make sure nothing
 # plays overnight: quit the test instance (audio stops with the process).
-# Targeted by pid — the user's own Aurora, if running, stays untouched.
+# Targeted by pid — the user's own Orora, if running, stays untouched.
 kill "${APPID:-0}" 2>/dev/null
 sleep 1
 kill -0 "${APPID:-0}" 2>/dev/null && echo "  (test instance still alive — left running)" || echo "  test instance quit — silence guaranteed"

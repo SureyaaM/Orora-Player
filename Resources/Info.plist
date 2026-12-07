@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Aurora</string>
+    <string>Orora</string>
     <key>CFBundleDisplayName</key>
-    <string>Aurora</string>
+    <string>Orora</string>
     <key>CFBundleExecutable</key>
-    <string>Aurora</string>
+    <string>Orora</string>
     <key>CFBundleIdentifier</key>
-    <string>com.aurora.player</string>
+    <string>com.orora.player</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -1,11 +1,11 @@
-// aurora_scroll <x> <y> <lineDelta> [count]
+// orora_scroll <x> <y> <lineDelta> [count]
 // Dev tool: posts synthesized scroll-wheel events (trackpad-like, in
 // line units; negative lineDelta scrolls down) at a screen point.
 // Used by quicktest.sh to exercise the list without a physical trackpad.
-// Compiled on demand: swiftc aurora_scroll.swift -o .aurora_scroll
+// Compiled on demand: swiftc orora_scroll.swift -o .orora_scroll
 import CoreGraphics
 import Foundation
-// aurora_scroll <x> <y> <lineDelta> [count] — posts synthesized trackpad-like
+// orora_scroll <x> <y> <lineDelta> [count] — posts synthesized trackpad-like
 // scroll wheel events at a screen point (negative lineDelta = scroll down).
 let a = CommandLine.arguments
 guard a.count >= 4, let x = Double(a[1]), let y = Double(a[2]), let dy = Int32(a[3]) else { exit(1) }

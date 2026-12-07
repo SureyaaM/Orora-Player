@@ -1,8 +1,8 @@
-# Aurora
+# Orora
 
 A music player for macOS. The part you'll remember is the light.
 
-This folder is named after the visualizer, because the visualizer is the reason the app exists. The app itself is called Aurora.
+This folder is named after the visualizer, because the visualizer is the reason the app exists. The app itself is called Orora.
 
 ## The thing that made me build this
 
@@ -10,7 +10,7 @@ In the 2000s, Sony made a little music system, the VX555, with a glowing row of 
 
 I was one of those people. I kept thinking about it for a long time, so I built a music player, and I built the display first.
 
-Aurora's visualizer is that same feel, rebuilt: twenty-five bands of frequency that rise with the music, hold their height for a beat, and then fall. It's drawn in a glowing tube style, because that is what made the original feel alive. You can tune how long the peaks hang and how fast they drop, or save a look and leave it alone.
+Orora's visualizer is that same feel, rebuilt: twenty-five bands of frequency that rise with the music, hold their height for a beat, and then fall. It's drawn in a glowing tube style, because that is what made the original feel alive. You can tune how long the peaks hang and how fast they drop, or save a look and leave it alone.
 
 That is the star of the show. Everything else is a good music player, which it also happens to be.
 
@@ -32,21 +32,21 @@ It has no account, no subscription, no cloud, and no little voice narrating what
 - An Apple Silicon Mac, so an M1, M2, M3, or M4. This is a native ARM build.
 - Some music files.
 
-## Getting Aurora
+## Getting Orora
 
-The easy way is the **Releases** page of this repo. Download the zip, unzip it, and drop `Aurora.app` into your Applications folder.
+The easy way is the **Releases** page of this repo. Download the zip, unzip it, and drop `Orora.app` into your Applications folder.
 
-The first launch has one catch, and it is worth doing it the right way. Aurora is built on a Mac and signed for local use, so macOS does not know who to trust yet. Do not just double-click it. Right-click, or Control-click, `Aurora.app` and choose **Open**, then click **Open** in the dialog that pops up. That is the whole dance. After that it opens normally, forever.
+The first launch has one catch, and it is worth doing it the right way. Orora is built on a Mac and signed for local use, so macOS does not know who to trust yet. Do not just double-click it. Right-click, or Control-click, `Orora.app` and choose **Open**, then click **Open** in the dialog that pops up. That is the whole dance. After that it opens normally, forever.
 
 It is safe to open: the code is all right here, the app makes no network connections, and it never sends anything anywhere. Read through it first if that is your thing.
 
-When Aurora asks to open your Music folder, say **Allow**. If your music lives somewhere else, or you would rather not grant folder access, hit **Import** and point it straight at your files or folders.
+When Orora asks to open your Music folder, say **Allow**. If your music lives somewhere else, or you would rather not grant folder access, hit **Import** and point it straight at your files or folders.
 
 The tinkerer way is to build it yourself. You will need Xcode 15 or newer, and the command line tools are enough. Clone the repo, then from inside it:
 
 ```bash
 ./build.sh release        # or: ./build.sh debug
-open build/Aurora.app
+open build/Orora Player.app
 ```
 
 The script compiles the Swift sources, assembles a real `.app` bundle, and signs it for local use. The finished app lands in `build/`.
@@ -69,13 +69,13 @@ You can pick the theme and peak colors from six presets or a custom hex value, a
 
 ## Where your stuff lives
 
-Your library (titles, artists, durations) is saved in `~/Library/Application Support/com.aurora.player/library.json`. Playlists and settings live in the ordinary per-app storage macOS gives each program. There is no analytics, no sync, and no network access, full stop.
+Your library (titles, artists, durations) is saved in `~/Library/Application Support/com.orora.player/library.json`. Playlists and settings live in the ordinary per-app storage macOS gives each program. There is no analytics, no sync, and no network access, full stop.
 
 ## When it acts up
 
-- **"macOS can't open Aurora."** That is the first-launch trust prompt, not a real problem. Right-click, **Open**, then **Open** again (see above). Do it once and it is remembered.
+- **"macOS can't open Orora."** That is the first-launch trust prompt, not a real problem. Right-click, **Open**, then **Open** again (see above). Do it once and it is remembered.
 - **"My music folder will not open."** If macOS blocks the Music folder for privacy, use **Import** and point straight at your files.
-- **"No sound."** Check your Mac's volume and that the right output device is selected. Aurora plays through whatever the system uses.
+- **"No sound."** Check your Mac's volume and that the right output device is selected. Orora plays through whatever the system uses.
 
 ## For the curious
 
@@ -89,6 +89,6 @@ A few things I still want to do: split the audio and spectrum engines so I can w
 
 ## License
 
-Aurora is MIT licensed. Use it, break it, rebuild it.
+Orora is MIT licensed. Use it, break it, rebuild it.
 
 I built it for the love of it, mostly for the light. Say hi if the bars do not behave.

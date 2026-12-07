@@ -15,7 +15,7 @@ final class LibraryModel: ObservableObject {
 
     // MARK: Roots — ONLY the folders the user added in Settings (persisted).
     // There is no hidden built-in root: on first launch the folder list is
-    // empty and the import panel is the way in. The AURORA_MUSIC_ROOT env
+    // empty and the import panel is the way in. The ORORA_MUSIC_ROOT env
     // override replaces everything (test hook).
     private static let rootsKey = "musicRoots.v1"
     @Published var musicRootPaths: [String] = []
@@ -28,7 +28,7 @@ final class LibraryModel: ObservableObject {
     }
 
     var allRoots: [URL] {
-        if let override = ProcessInfo.processInfo.devEnv("AURORA_MUSIC_ROOT") {
+        if let override = ProcessInfo.processInfo.devEnv("ORORA_MUSIC_ROOT") {
             return [URL(fileURLWithPath: override).resolvingSymlinksInPath()]
         }
         return musicRootPaths.map { Self.resolveRoot($0) }
@@ -53,17 +53,17 @@ final class LibraryModel: ObservableObject {
 
     // MARK: Saved library (JSON file — the launch-time source of truth)
 
-    /// Data directory for persisted files. `AURORA_DATA_DIR` overrides it
+    /// Data directory for persisted files. `ORORA_DATA_DIR` overrides it
     /// (test hook: lets the quicktest seed a library without touching the
     /// user's real one).
     static func dataDir() -> URL {
         let fm = FileManager.default
         let base: URL
-        if let override = ProcessInfo.processInfo.devEnv("AURORA_DATA_DIR") {
+        if let override = ProcessInfo.processInfo.devEnv("ORORA_DATA_DIR") {
             base = URL(fileURLWithPath: override)
         } else {
             base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("com.aurora.player")
+                .appendingPathComponent("com.orora.player")
         }
         try? fm.createDirectory(at: base, withIntermediateDirectories: true)
         return base
@@ -87,13 +87,13 @@ final class LibraryModel: ObservableObject {
         let url = Self.dataDir().appendingPathComponent("library.json")
         guard let data = try? Data(contentsOf: url) else {
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog("AURORA loadLibrary: no library.json (first launch) at \(url.path)")
+                SpectrumAnalyzer.debugLog("ORORA loadLibrary: no library.json (first launch) at \(url.path)")
             }
             return
         }
         guard let list = try? JSONDecoder().decode([LibraryDTO].self, from: data) else {
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog("AURORA loadLibrary: decode failed (\(data.count) bytes) — starting empty")
+                SpectrumAnalyzer.debugLog("ORORA loadLibrary: decode failed (\(data.count) bytes) — starting empty")
             }
             return
         }
@@ -109,7 +109,7 @@ final class LibraryModel: ObservableObject {
         Self.sortSongs(&loaded)
         songs = loaded
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA loadLibrary count=\(loaded.count)")
+            SpectrumAnalyzer.debugLog("ORORA loadLibrary count=\(loaded.count)")
         }
     }
 
@@ -125,12 +125,12 @@ final class LibraryModel: ObservableObject {
             try data.write(to: url, options: .atomic)
         } catch {
             if ProcessInfo.processInfo.isDebugHooked {
-                SpectrumAnalyzer.debugLog("AURORA saveLibrary: write failed: \(error.localizedDescription)")
+                SpectrumAnalyzer.debugLog("ORORA saveLibrary: write failed: \(error.localizedDescription)")
             }
             return
         }
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA saveLibrary count=\(dtos.count)")
+            SpectrumAnalyzer.debugLog("ORORA saveLibrary count=\(dtos.count)")
         }
     }
 
@@ -368,7 +368,7 @@ final class LibraryModel: ObservableObject {
         }
         if ProcessInfo.processInfo.isDebugHooked {
             SpectrumAnalyzer.debugLog(String(
-                format: "AURORA scan: found=%d rootsOK=%d/%d preScan=%d",
+                format: "ORORA scan: found=%d rootsOK=%d/%d preScan=%d",
                 found.count, scannedRoots.count, allRoots.count, songs.count))
         }
 
@@ -414,7 +414,7 @@ final class LibraryModel: ObservableObject {
                 model.saveLibrary()
                 if ProcessInfo.processInfo.isDebugHooked {
                     let first = result.isEmpty ? "" : " first=\(result.first!.title)"
-                    SpectrumAnalyzer.debugLog(String(format: "AURORA scan finished count=%d%@", result.count, first))
+                    SpectrumAnalyzer.debugLog(String(format: "ORORA scan finished count=%d%@", result.count, first))
                 }
                 done?()
             }

@@ -8,7 +8,7 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             header("Library")
-            sourceRow("music.note.list", "Aurora Library", count: app.library.songs.count,
+            sourceRow("music.note.list", "Orora Library", count: app.library.songs.count,
                       active: app.selectedSource == .library) {
                 app.select(source: .library)
             }
@@ -30,7 +30,7 @@ struct SidebarView: View {
                 .contextMenu {
                     Button("Play", systemImage: "play.fill") {
                         if ProcessInfo.processInfo.isDebugHooked {
-                            SpectrumAnalyzer.debugLog("AURORA trigger=playlistctx")
+                            SpectrumAnalyzer.debugLog("ORORA trigger=playlistctx")
                         }
                         app.select(source: .playlist(pl.id.uuidString))
                         app.playAll()
@@ -107,7 +107,7 @@ struct SidebarView: View {
 
     private func prompt(_ title: String, current: String) -> String? {
         if ProcessInfo.processInfo.isDebugHooked {
-            SpectrumAnalyzer.debugLog("AURORA prompt open title=\(title)")
+            SpectrumAnalyzer.debugLog("ORORA prompt open title=\(title)")
         }
         let alert = NSAlert()
         alert.messageText = title
@@ -140,7 +140,7 @@ struct SongListView: View {
     /// model's space-key monitor only exempts the field when the user has
     /// intentionally focused it.
     @FocusState private var searchFocused: Bool
-    /// One-shot "scroll to row" requests (the AURORA_SCROLL_TO dev hook).
+    /// One-shot "scroll to row" requests (the ORORA_SCROLL_TO dev hook).
     @StateObject private var scroll = ScrollBox()
 
     /// The currently displayed list for the selected source (library / recently
@@ -224,12 +224,12 @@ struct SongListView: View {
             .padding(.horizontal, 6)
             .frame(maxHeight: .infinity)
             .onAppear {
-                // Debug hook for scripted tests: AURORA_SCROLL_TO=<index>
+                // Debug hook for scripted tests: ORORA_SCROLL_TO=<index>
                 // scrolls the list to that row (centered) and logs the
                 // outcome. Retries until the library has loaded (onAppear
                 // can fire first) — gives tests a deterministic, trackpad-
                 // free way to reach a deep row.
-                if let s = ProcessInfo.processInfo.environment["AURORA_SCROLL_TO"],
+                if let s = ProcessInfo.processInfo.environment["ORORA_SCROLL_TO"],
                    let idx = Int(s), idx >= 0 {
                     func attempt(_ n: Int) {
                         guard !songs.isEmpty else {
@@ -241,7 +241,7 @@ struct SongListView: View {
                         let target = min(idx, songs.count - 1)
                         scroll.target = target
                         scroll.nonce += 1
-                        SpectrumAnalyzer.debugLog("AURORA scrollTo idx=\(target) id=\(songs[target].id)")
+                        SpectrumAnalyzer.debugLog("ORORA scrollTo idx=\(target) id=\(songs[target].id)")
                     }
                     attempt(0)
                 }
