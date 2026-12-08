@@ -335,6 +335,91 @@ struct TurntableCanvas: View {
 /// A mini record player (the "thumbnail"): a spinning disc with a visible
 /// marker dot + a swinging tonearm. Clipped to its 52 pt deck so records
 /// visibly slide out/in on a song change.
+// ── Round-10 item 11: port of the Android wood-grain plinth ─────────────────
+// The Android deck (Turntable.kt "Round-5 change 2: wood-grain plinth") is the
+// approved look: a warm brown base with deterministic pseudo-random grain
+// streaks. The macOS deck had drifted to a flat walnut gradient; this restores
+// the SAME texture recipe (same constants, same streak shape, same bevel) so
+// both apps share one deck. Fixed seed → identical grain every render, no
+// flicker. Every other turntable animation (swap, spin, needle) is untouched.
+private struct SplitMix64 {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> Double {
+        state = state &+ 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        z = z ^ (z >> 31)
+        return Double(z >> 11) * (1.0 / 9007199254740992.0)
+    }
+}
+
+private struct WoodPlinth: View {
+    private static let woodBase = Color(hex: "#5C4030")
+    private static let grainDark = Color(hex: "#38261A").opacity(0.55)
+    private static let grainLight = Color(hex: "#8A6A4E").opacity(0.30)
+    private static let bevelDark = Color(hex: "#241710").opacity(0.9)
+    private static let bevelLight = Color(hex: "#9A7A5C").opacity(0.25)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height)
+            let inset = s * 0.02
+            let r = s * 0.10
+            let rect = CGRect(x: inset, y: inset,
+                              width: size.width - 2 * inset, height: size.height - 2 * inset)
+            let basePath = Path(roundedRect: rect, cornerRadius: r)
+            ctx.fill(basePath, with: .color(Self.woodBase))
+
+            // Deterministic grain: 13 vertical wavy streaks smoothed with
+            // quadratics; ~22% of them lighter (figure sheen), the rest darker
+            // grain. Streaks span topY..botY exactly — never past the edge.
+            var rng = SplitMix64(seed: 0x5CA4B0)
+            let innerW = size.width - 2 * inset
+            let topY = inset + s * 0.03
+            let botY = size.height - inset - s * 0.03
+            let spanY = botY - topY
+            let n = 13
+            var darkPath = Path()
+            var lightPath = Path()
+            for i in 0..<n {
+                let fx = min(max((Double(i) + 0.5) / Double(n) + (rng.next() - 0.5) * 0.55 / Double(n), 0.03), 0.97)
+                let baseX = inset + innerW * fx
+                let amp = s * (0.008 + rng.next() * 0.016)
+                let phase = rng.next() * 2 * Double.pi
+                let waves = 3.5 + rng.next() * 2.5
+                let light = rng.next() < 0.22
+                var path = light ? lightPath : darkPath
+                path.move(to: CGPoint(x: baseX, y: topY))
+                let steps = 6
+                for k in 1...steps {
+                    let t = Double(k) / Double(steps)
+                    let y = topY + spanY * t
+                    let x = baseX + sin(phase + t * waves * Double.pi) * amp * (0.5 + t)
+                    let midT = t - 0.5 / Double(steps)
+                    let cx = baseX + sin(phase + midT * waves * Double.pi) * amp * (0.5 + midT)
+                    let cy = topY + spanY * midT
+                    path.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: cx, y: cy))
+                }
+                if light { lightPath = path } else { darkPath = path }
+            }
+            ctx.stroke(darkPath, with: .color(Self.grainDark),
+                       style: StrokeStyle(lineWidth: max(0.5, s * 0.012), lineCap: .round))
+            ctx.stroke(lightPath, with: .color(Self.grainLight),
+                       style: StrokeStyle(lineWidth: max(0.5, s * 0.01), lineCap: .round))
+
+            // Bevel frame: dark outer edge + light inner highlight.
+            ctx.stroke(basePath, with: .color(Self.bevelDark), lineWidth: max(0.75, s * 0.022))
+            let bi = s * 0.055
+            let irect = CGRect(x: bi, y: bi,
+                               width: size.width - 2 * bi, height: size.height - 2 * bi)
+            ctx.stroke(Path(roundedRect: irect, cornerRadius: r * 0.72),
+                       with: .color(Self.bevelLight), lineWidth: max(0.5, s * 0.01))
+        }
+    }
+}
+
 struct TurntableView: View {
     @EnvironmentObject var app: AppModel
     @StateObject private var state = TurntableState()
@@ -342,22 +427,10 @@ struct TurntableView: View {
     var body: some View {
         TurntableCanvas(state: state, accent: app.settings.accent)
             .frame(width: 52, height: 52)
-            // The base itself — a muted wood/walnut finish (not the panel black)
-            // so it reads as a record-player plinth sitting on the transport row.
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(LinearGradient(colors: [Color(hex: "#46321F"), Color(hex: "#2B1E12")],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    // brushed varnish highlight along the top edge
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.clear],
-                                                startPoint: .top, endPoint: .center))
-                    )
-                    // subtle edge line so the plinth stands off the panel
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(hex: "#5E452A"), lineWidth: 1))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            // The base itself — the Android wood-grain plinth recipe (Round-10
+            // item 11): warm brown base + deterministic grain streaks + bevel.
+            .background(WoodPlinth())
+            .clipShape(RoundedRectangle(cornerRadius: 5.2))
             .onAppear { state.spinning = app.engine.isPlaying }
             .onChange(of: app.engine.isPlaying) { playing in
                 state.spinning = playing
